@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { slotFieldSpecs } from './server.js';
-import { KIND_META } from './config.js';
+import { KIND_META, UNTRACKED_META } from './config.js';
 
 /**
  * The settings page advertises the figure the collector will use. It is
@@ -58,26 +58,28 @@ describe('advertised defaults follow the chosen kind', () => {
     expect(spec.description).toContain('20');
   });
 
-  it('never advertises the generic $20 for either live subscription', () => {
-    // The regression in one assertion: $20 is the manual default and must not
-    // appear as the default for a subscription whose figure the plugin reads.
+  it('never advertises a Codex figure for either metered subscription', () => {
+    // Codex's $20 is a nominal scale, not a pass size. It must not appear as the
+    // default for a subscription whose figure the plugin reads in dollars.
     for (const kind of ['vercel-token-pass', 'opencode-go']) {
       const spec = field('slot1Allowance', { slot1Kind: kind });
       expect(spec.description).not.toContain('$20');
     }
   });
 
-  it('uses the generic default for a slot that names nothing', () => {
+  it('uses the untracked placeholder for a slot that names nothing', () => {
     // The fix must not leak a subscription's defaults into a slot that tracks
     // none of them.
-    expect(field('slot3Allowance').placeholder).toBe(KIND_META.manual.allowanceUsd);
-    expect(field('slot3Allowance', { slot3Kind: 'none' }).placeholder).toBe(KIND_META.manual.allowanceUsd);
+    expect(field('slot3Allowance').placeholder).toBe(UNTRACKED_META.allowanceUsd);
+    expect(field('slot3Allowance', { slot3Kind: 'none' }).placeholder)
+      .toBe(UNTRACKED_META.allowanceUsd);
   });
 
-  it('describes the same five fields for every slot, whichever kind it names', () => {
+  it('describes the same four fields for every slot, whichever kind it names', () => {
     // No slot gets a different shape from another any more. A fixed slot used to
     // offer an on/off switch and no spend box, which is the asymmetry that made
-    // one subscription impossible to remove.
+    // one subscription impossible to remove. There is no spend box left either:
+    // it existed for the hand-entered plans the catalogue no longer offers.
     const keys = (values = {}) => slotFieldSpecs(values as never).map(spec => spec.key)
       .map(key => key.replace(/^slot\d+/, 'slotN'));
     const unfixed = keys();
@@ -85,9 +87,9 @@ describe('advertised defaults follow the chosen kind', () => {
       expect(keys({ [`slot${n}Kind`]: 'codex' })).toEqual(unfixed);
       expect(keys({ [`slot${n}Kind`]: 'vercel-token-pass' })).toEqual(unfixed);
     }
-    // Each slot offers a kind, a name, and the three figures no provider publishes.
+    // Each slot offers a kind, a name, and the two figures no provider publishes.
     expect(new Set(unfixed)).toEqual(new Set([
-      'slotNKind', 'slotNLabel', 'slotNAllowance', 'slotNRenewalDay', 'slotNManualSpend',
+      'slotNKind', 'slotNLabel', 'slotNAllowance', 'slotNRenewalDay',
     ]));
   });
 });

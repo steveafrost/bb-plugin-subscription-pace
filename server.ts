@@ -9,10 +9,9 @@ import {
   CODEX_PROVIDER, type ProviderState, type ProviderUsage,
 } from './sources/codex-usage.js';
 import { createSampleStore } from './sources/opencode-history.js';
-import { createStampStore } from './sources/manual-stamp.js';
 import { createSlotStore, kindChoices, type SlotValues } from './slots-store.js';
 import {
-  KIND_META, NO_KIND, SLOT_COUNT, isChosenKind, readSlots, type Source,
+  KIND_META, NO_KIND, SLOT_COUNT, UNTRACKED_META, isChosenKind, readSlots, type Source,
 } from './config.js';
 
 /** The subset of `providerStates()` this plugin reads, named so it stays checkable. */
@@ -24,8 +23,8 @@ const slotSchema = z.object({
   index: z.number().int().nonnegative(),
   kind: z.string(),
   label: z.string(),
-  source: z.enum(['vercel-gateway', 'opencode-usage', 'codex-usage', 'manual']),
-  status: z.enum(['ok', 'disabled', 'unauthenticated', 'unavailable', 'unentered']),
+  source: z.enum(['vercel-gateway', 'opencode-usage', 'codex-usage']),
+  status: z.enum(['ok', 'disabled', 'unauthenticated', 'unavailable']),
   allowanceUsd: z.number().finite().nonnegative(),
   allowanceEntered: z.boolean(),
   periodWindow: z.string().nullable(),
@@ -50,8 +49,6 @@ const slotSchema = z.object({
   })),
   lastSpendDay: daySchema.nullable(),
   staleSince: daySchema.nullable(),
-  carriedFrom: daySchema.nullable(),
-  carriedUnverified: z.boolean(),
   // Declared or the RPC strips it: a hint the collector produces but the schema
   // omits would vanish between server and UI with no error anywhere.
   hint: z.string().nullable(),
@@ -157,12 +154,18 @@ export type FieldApplicability = { applies: boolean; required: boolean };
  *
  * Each kind is judged by the source its metadata names rather than by a list of
  * kinds, so a new subscription that reuses an existing source needs nothing
- * added here. The three live sources are not judged alike in one respect only —
+ * added here. The three sources are not judged alike in one respect only —
  * Vercel's allowance is the denominator of its percentage and OpenCode's is a
  * figure the row can be scaled against — and that difference is written where
  * the description already has to explain it, not as a fourth rule.
+ *
+ * Nothing is marked `required` except the picker, because every remaining source
+ * reads a figure the plugin can already look up: an allowance here is a scale or
+ * a correction, never the measurement. The `ManualSpend` case is gone with the
+ * source it served — a spend box on a live slot was the one field that changed
+ * nothing when filled, because `readVercelSpend` and its siblings never read it.
  */
-function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay' | 'ManualSpend'): FieldApplicability {
+function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay'): FieldApplicability {
   const source = isChosenKind(kind) ? KIND_META[kind].source : null;
   switch (field) {
     case 'Kind':
@@ -175,19 +178,15 @@ function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'Re
       return { applies: source !== null, required: false };
     case 'Allowance':
       if (source === null) return { applies: false, required: false };
-      // Only a hand-entered plan needs this before it reports anything: a live
+      // Never required now. It used to be required for a hand-entered plan, which
+      // is the only case where the figure *was* the measurement. Every remaining
       // source divides by it but carries a catalogue default, and requiring a
-      // field that is already filled would teach the reader to ignore the mark.
-      return { applies: true, required: source === 'manual' };
+      // field that is already filled teaches the reader to ignore the mark.
+      return { applies: true, required: false };
     case 'RenewalDay':
-      // Never required: every source falls back to the catalogue day, and for a
-      // live source the provider's own reset wins anyway.
+      // Never required: every source falls back to the catalogue day, and the
+      // provider's own reset wins anyway.
       return { applies: source !== null, required: false };
-    case 'ManualSpend':
-      // The field that made this page confusing. A live source ignores it
-      // outright (`readVercelSpend` and its siblings never see it), so showing
-      // it invited a figure that changed nothing on screen.
-      return { applies: source === 'manual', required: source === 'manual' };
   }
 }
 
@@ -201,7 +200,7 @@ function conditionsFor(field: Parameters<typeof applicability>[1]): Record<strin
 /**
  * Exported for the test that pins each kind's advertised default.
  *
- * Every slot carries the same five possible fields, but only the ones the chosen
+ * Every slot carries the same four possible fields, but only the ones the chosen
  * kind reads are shown: what the slot tracks, what to call it, and the figures
  * that source actually uses. Nothing here is fixed to a subscription, which is
  * what lets a provider be chosen and dropped freely.
@@ -225,7 +224,7 @@ export function slotFieldSpecs(values: SlotValues) {
     // advertised $20 for Vercel Token Pass while the collector used $80 — a user
     // trusting the field would have re-entered a figure the collector never
     // used, and nothing would have said so.
-    const allowanceMeta = KIND_META[(isChosenKind(chosen) ? chosen : 'manual') as keyof typeof KIND_META];
+    const allowanceMeta = isChosenKind(chosen) ? KIND_META[chosen] : UNTRACKED_META;
     const source: Source | null = isChosenKind(chosen) ? allowanceMeta.source : null;
     const add = (field: {
       key: string; kind: 'boolean' | 'number' | 'select' | 'text';
@@ -310,13 +309,6 @@ export function slotFieldSpecs(values: SlotValues) {
       value: typeof values[`slot${n}RenewalDay`] === 'number' ? values[`slot${n}RenewalDay`] as number : null,
       placeholder: allowanceMeta.renewalDay,
     }, 'RenewalDay');
-    add({
-      key: `slot${n}ManualSpend`, kind: 'number',
-      label: 'Spend so far this period (USD)',
-      description: 'One number per period, for a plan that publishes no readable usage. The plugin dates it the day you change it.',
-      value: typeof values[`slot${n}ManualSpend`] === 'number' ? values[`slot${n}ManualSpend`] as number : null,
-      placeholder: 'not entered',
-    }, 'ManualSpend');
   }
   return fields;
 }
@@ -471,10 +463,7 @@ export default function plugin(bb: BbPluginApi) {
   // The store lives in the plugin database rather than in memory because a
   // reload is routine and an in-memory series would restart from one point.
   const samples = createSampleStore(bb.storage.database() as never);
-  // Stamped once per observation, so a hand-entered figure carries the day it
-  // last changed instead of a second field the user has to keep in step.
-  const stamps = createStampStore(bb.storage.database() as never);
-  const collector = createCollector({ samples, stamps });
+  const collector = createCollector({ samples });
   bb.onDispose(() => collector.dispose());
 
   async function snapshot(refresh: boolean) {

@@ -2,8 +2,16 @@ import { describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { createCollector } from './collector.js';
 import { createSampleStore } from './sources/opencode-history.js';
-import { createStampStore } from './sources/manual-stamp.js';
-import { readSlots } from './config.js';
+import { CATALOG, KIND_META, NO_KIND, readSlots } from './config.js';
+
+/**
+ * The sources the collector can dispatch to.
+ *
+ * Named once here so the structural tests can assert that every catalogue kind
+ * lands on one of them. There is no `manual` member, and that is the point: the
+ * hand-entered path was removed rather than left unreachable.
+ */
+const LIVE_SOURCES = ['vercel-gateway', 'opencode-usage', 'codex-usage'] as const;
 
 const NOW = Date.parse('2026-11-09T12:00:00.000Z');
 const now = () => NOW;
@@ -105,19 +113,6 @@ const WEEKLY_AT_28 = {
   label: 'Weekly limit',
   usedPercent: 28,
   resetsAt: '2026-11-20T00:00:00.000Z',
-};
-/**
- * A collector that can date hand-entered figures.
- *
- * A manual slot's date is not a setting any more — it is the day the stored
- * value last changed, recorded by the stamp store. Without a store the collector
- * has no date to offer, so the figure is dated to the period start: the number is
- * still this period's number, and withholding it would blank a slot whose value
- * the user can see in settings.
- */
-const collectorWithStamps = (fetch: typeof globalThis.fetch) => {
-  const stamps = createStampStore(new Database(':memory:'));
-  return { collector: createCollector({ now, fetch, stamps }), stamps };
 };
 
 describe('Vercel Token Pass', () => {
@@ -788,110 +783,60 @@ describe('slots', () => {
     expect(snapshot.slots[2]!.status).toBe('ok');
   });
 
-  it('reads a manual slot as a share of its own allowance', async () => {
-    const { collector: c } = collectorWithStamps(router({}));
-    const snapshot = await c.measure(
-      readSlots(slotValues({
-        slot3Kind: 'claude',
-        slot3Allowance: 100,
-        slot3ManualSpend: 25,
-      })),
-      keys,
-    );
-    const manual = snapshot.slots[2]!;
-    expect(manual.status).toBe('ok');
-    expect(manual.usedPercent).toBe(25);
-    expect(manual.spentUsd).toBe(25);
+  it('measures a slot naming a readable kind, and never asks for a typed figure', async () => {
+    // What replaced the manual slot. A kind is only in the catalogue if the
+    // plugin can read it, so every tracked slot in this suite comes back with a
+    // measured percentage and no path asks the user for a number.
+    const snapshot = await collector(router({}))
+      .measure(readSlots(slotValues({ slot3Kind: 'codex' })), {
+        ...keys,
+        codex: { status: 'ok', planLabel: 'Plus', windows: [WEEKLY_AT_28] },
+      });
+    const codex = snapshot.slots[2]!;
+    expect(codex.status).toBe('ok');
+    expect(codex.usedPercent).toBeCloseTo(28, 5);
   });
-  it('dates a figure the day it changed, not the day it was first set', async () => {
-    // The point of deriving the date: re-measuring without editing the figure
-    // must not make it look fresher than it is.
-    const { collector: c, stamps } = collectorWithStamps(router({}));
-    const slots = readSlots(slotValues({ slot3Kind: 'claude', slot3Allowance: 100, slot3ManualSpend: 25 }));
-    await c.measure(slots, keys);
-    expect(stamps.read(2, '2026-11-01')!.day).toBe('2026-11-09');
-    // A day later the same figure in the same period keeps its original date.
-    const later = Date.parse('2026-11-10T12:00:00.000Z');
-    expect(stamps.reconcile(2, 25, '2026-11-10', '2026-11-01', later)!.day).toBe('2026-11-09');
-    // A changed figure is dated to the day it changed.
-    expect(stamps.reconcile(2, 40, '2026-11-10', '2026-11-01', later)!.day).toBe('2026-11-10');
+
+  it('has no manual source left for the collector to dispatch to', async () => {
+    // The structural claim behind removing the hand-entered path: no slot the
+    // catalogue can produce reaches a manual measurement, and no slot status
+    // reports a missing figure, because no such status exists any more. A
+    // regression that re-added a typed-figure source would have to reintroduce
+    // both the `manual` source and `unentered` to satisfy the types, and this
+    // test would then fail on the assertion below.
+    const snapshot = await collector(router({}))
+      .measure(readSlots(slotValues({ slot3Kind: 'codex', slot4Kind: 'opencode-go' })), keys);
+    for (const slot of snapshot.slots) {
+      expect(LIVE_SOURCES).toContain(slot.source);
+      expect(['ok', 'disabled', 'unauthenticated', 'unavailable']).toContain(slot.status);
+    }
+    // No slot named a `manual` kind, so every slot above is tracked. The one
+    // that was not asked for still reports a live source name — untracked slots
+    // carry a placeholder — which is why `enabled` is what decides, never the
+    // source string alone.
+    // And the catalogue itself names only those sources, so the claim above is
+    // not just true of this fixture.
+    for (const kind of CATALOG) expect(LIVE_SOURCES).toContain(KIND_META[kind].source);
   });
-  it('re-dates a figure the user re-enters unchanged for a new period', async () => {
-    // The bug this store keying exists to fix: a subscription costs a similar
-    // amount each month, so re-saving the same number for a new period used to
-    // keep the old date and leave the row permanently "out of date".
-    const { collector: c, stamps } = collectorWithStamps(router({}));
-    // A figure the user entered last period, still sitting in settings.
-    stamps.reconcile(2, 25, '2026-10-05', '2026-10-01', NOW);
-    const snapshot = await c.measure(
-      readSlots(slotValues({
-        slot3Kind: 'claude',
-        slot3Allowance: 100,
-        slot3ManualSpend: 25,
-      })),
-      keys,
-    );
-    const manual = snapshot.slots[2]!;
-    // It is measured rather than withheld — the number is real — but it is
-    // marked as last period's figure so the row can say so.
-    expect(manual.status).toBe('ok');
-    expect(manual.carriedFrom).toBe('2026-10-01');
-    expect(stamps.read(2, '2026-11-01')!.day).toBe('2026-11-09');
-    expect(stamps.read(2, '2026-11-01')!.carriedFrom).toBe('2026-10-01');
-  });
-  it('does not mark a figure as carried when the user changes it for the new period', async () => {
-    const { collector: c, stamps } = collectorWithStamps(router({}));
-    stamps.reconcile(2, 25, '2026-10-05', '2026-10-01', NOW);
-    const snapshot = await c.measure(
-      readSlots(slotValues({
-        slot3Kind: 'claude',
-        slot3Allowance: 100,
-        slot3ManualSpend: 31,
-      })),
-      keys,
-    );
-    expect(snapshot.slots[2]!.carriedFrom).toBeNull();
-    expect(stamps.read(2, '2026-11-01')!.carriedFrom).toBeNull();
-  });
-  it('stops projecting once the figure is marked carried', async () => {
-    const { collector: c, stamps } = collectorWithStamps(router({}));
-    // A figure the user entered last period, untouched since.
-    stamps.reconcile(2, 60, '2026-10-05', '2026-10-01', NOW);
-    const snapshot = await c.measure(
-      readSlots(slotValues({
-        slot3Kind: 'claude',
-        slot3Allowance: 100,
-        slot3ManualSpend: 60,
-      })),
-      keys,
-    );
-    const manual = snapshot.slots[2]!;
-    expect(manual.carriedFrom).toBe('2026-10-01');
-    expect(manual.usedPercent).toBe(60);
-    // The number is reported; the projection is not.
-    expect(manual.ratePercentPerDay).toBeNull();
-    expect(manual.projectedPercent).toBe(60);
-    expect(manual.hitDay).toBeNull();
-  });
-  it('does not let a live slot measure delete its own stored figure', async () => {
-    // Reconciling every slot passed `null` for the non-manual ones, which the
-    // store read as "no figure" and deleted. Switching OpenCode to a hand-entered
-    // plan and back therefore lost the figure's date for good.
-    const { collector: c, stamps } = collectorWithStamps(router({}));
-    stamps.reconcile(2, 40, '2026-11-02', '2026-11-01', NOW);
-    // Slot 2 is OpenCode in this snapshot; its settings carry no manual figure.
-    await c.measure(readSlots(slotValues()), keys);
-    expect(stamps.read(2, '2026-11-01')!.spendUsd).toBe(40);
-  });
-  it('reports a manual slot that has never had a figure as unentered', async () => {
-    // Claude, not Codex: Codex is now measured through Bifrost, so it can no
-    // longer stand in for a slot whose only input is a typed figure.
-    const { collector: c } = collectorWithStamps(router({}));
-    const snapshot = await c.measure(
-      readSlots(slotValues({ slot3Kind: 'claude' })),
-      keys,
-    );
-    expect(snapshot.slots[2]!.status).toBe('unentered');
+
+  it('reads a stale kind as an untracked slot, so nothing is measured for it', async () => {
+    // The end-to-end version of the requirement that matters most. A slot still
+    // storing `claude` from an earlier build must produce a disabled row: no
+    // endpoint is called for it, it contributes nothing to the totals, and its
+    // label does not turn into a provider the plugin can read. If `readSlot`
+    // ever mapped the stale name onto Vercel, this slot would come back `ok`
+    // with a real balance under the name of a Claude subscription.
+    const spy = router({});
+    const snapshot = await collector(spy)
+      .measure(readSlots(slotValues({ slot2Kind: 'claude', slot2Allowance: 100 })), keys);
+    expect(snapshot.slots[1]!.status).toBe('disabled');
+    expect(snapshot.slots[1]!.kind).toBe(NO_KIND);
+    expect(snapshot.slots[1]!.label).toBe('Slot 2');
+    expect(snapshot.slots[1]!.usedPercent).toBeNull();
+    expect(snapshot.overall.configured).toBe(1);
+    expect(snapshot.overall.readable).toBe(1);
+    const urls = (spy as unknown as { mock: { calls: [string][] } }).mock.calls.map(([url]) => url);
+    expect(urls.some(url => url.includes('/v1/usage'))).toBe(false);
   });
 });
 

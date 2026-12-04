@@ -29,23 +29,40 @@ const LEGACY_TABLE = 'plugin_settings';
 
 const allowance = z.number().finite().positive();
 const renewalDay = z.number().int().min(1).max(31);
-const manualSpend = z.number().finite().nonnegative();
 const label = z.string();
 
+/**
+ * The kinds a write may name: the catalogue's, plus the off state.
+ *
+ * Strict on the way in, because a patch comes from the plugin's own picker and
+ * anything else is a bug worth reporting under the field.
+ */
+const kind = z.string().refine(value => value === NO_KIND || isChosenKind(value), {
+  message: 'unknown subscription',
+});
+
+/**
+ * The kinds already in storage, which is a wider set than a write may name.
+ *
+ * A slot may still hold the name of a plan a previous build offered — `claude`,
+ * `cursor`, `manual` — and this layer must keep it rather than discard it. A
+ * read that dropped the value would replace it with the default and the slot
+ * would silently become untracked *in storage*, so an older build could no
+ * longer recover the choice, and nothing would distinguish "never set up" from
+ * "set up for a plan this build cannot read". `readSlot` is where the value is
+ * judged: it treats it as untracked and reports `enabled: false`.
+ */
+const storedKind = z.string();
+
 /** One slot's editable fields, keyed as the descriptors were. */
-function slotSchemas(): Record<string, z.ZodTypeAny> {
+function slotSchemas(kindSchema: z.ZodTypeAny): Record<string, z.ZodTypeAny> {
   const fields: Record<string, z.ZodTypeAny> = {};
   for (let index = 0; index < SLOT_COUNT; index++) {
     const n = index + 1;
     fields[`slot${n}Allowance`] = allowance;
     fields[`slot${n}RenewalDay`] = renewalDay;
     fields[`slot${n}Label`] = label;
-    fields[`slot${n}ManualSpend`] = manualSpend;
-    // `none` is a value, not an absence: it is the slot's off state, so it
-    // has to survive a round trip rather than collapse into "unset".
-    fields[`slot${n}Kind`] = z.string().refine(kind => kind === NO_KIND || isChosenKind(kind), {
-      message: 'unknown subscription',
-    });
+    fields[`slot${n}Kind`] = kindSchema;
     // Kept so an install from the fixed-slot build keeps its on/off choice, and
     // so `readSlot`'s explicit "this row is ignored" stays true rather than
     // becoming an unknown-key failure the settings page would show as an error.
@@ -54,7 +71,15 @@ function slotSchemas(): Record<string, z.ZodTypeAny> {
   return fields;
 }
 
-const FIELDS = slotSchemas();
+/** What a patch may write. */
+const FIELDS = slotSchemas(kind);
+/**
+ * What a stored value may be.
+ *
+ * The same field names and every rule but the kind, which is deliberately the
+ * looser one: see `storedKind`.
+ */
+const STORED_FIELDS = slotSchemas(storedKind);
 
 /**
  * Validate a patch and return only the fields it names.
@@ -86,11 +111,12 @@ export function validatePatch(patch: SlotValues): SlotValues {
  * Money and renewal days are deliberately absent. They belong to the kind, and
  * `readSlot` resolves them from `KIND_META` at read time. Baking a figure in
  * here would freeze it: a slot that later switches subscription would carry the
- * previous kind's allowance, and a Codex slot — which defaults to $200 — would
- * inherit the $20 manual figure and read as four-fifths spent on day one.
+ * previous kind's allowance, and a Codex slot — which defaults to $20 — would
+ * inherit a figure chosen for a different plan and read as part-spent on day
+ * one.
  *
- * Locked slots need no `Enabled` default either: `readSlot` treats an absent
- * switch as on, which is why they are on before anything is stored.
+ * There is no `Enabled` default either, and no switch: a slot is tracking
+ * exactly when it names a kind, so there is no second state to keep in step.
  */
 export function slotDefaults(): SlotValues {
   const values: SlotValues = {};
@@ -167,7 +193,7 @@ function adoptLegacyKinds(values: SlotValues): SlotValues {
     const n = Number(key) + 1;
     if (next[`slot${n}Kind`] !== undefined) continue;
     if (next[`slot${n}Enabled`] === false) continue;
-    const configured = ['Allowance', 'RenewalDay', 'Label', 'ManualSpend', 'Enabled']
+    const configured = ['Allowance', 'RenewalDay', 'Label', 'Enabled']
       .some(name => next[`slot${n}${name}`] !== undefined);
     if (!configured) continue;
     next[`slot${n}Kind`] = kind;
@@ -176,11 +202,16 @@ function adoptLegacyKinds(values: SlotValues): SlotValues {
   return changed ? next : values;
 }
 
-/** Keep whichever inherited values still satisfy today's rules. */
+/**
+ * Keep whichever stored values still satisfy today's rules.
+ *
+ * Read through `STORED_FIELDS`, not `FIELDS`: a retired kind is kept so that
+ * `readSlot` can report it as untracked with the value still on disk.
+ */
 function validateOrDiscard(values: SlotValues): SlotValues {
   const kept: SlotValues = {};
   for (const [key, value] of Object.entries(values)) {
-    const schema = FIELDS[key];
+    const schema = STORED_FIELDS[key];
     if (!schema || value === null) continue;
     const parsed = schema.safeParse(value);
     if (parsed.success) kept[key] = parsed.data as string | number | boolean;

@@ -20,9 +20,8 @@ type CredentialKey = keyof Credentials;
 /**
  * What each source reads with.
  *
- * `manual` and `codex-usage` are absent on purpose rather than mapped to null:
- * a hand-entered plan needs no credential at all, and Codex reads BB's own
- * provider sign-in, which this plugin never sees. The first-run steps used to
+ * `codex-usage` is absent on purpose rather than mapped to null: Codex reads BB's
+ * own provider sign-in, which this plugin never sees. The first-run steps used to
  * present both keys as though every install needed them, which sent people to
  * fetch a key for a subscription they were not tracking.
  */
@@ -39,24 +38,30 @@ const SOURCE_CREDENTIAL: Partial<Record<string, CredentialKey>> = {
  * the figure comes from, whether a credential is needed, and what is left to
  * type — so two slots with different sources can be compared by reading their
  * second sentence.
+ *
+ * Every line ends the same way, because it is now true of every kind: nothing
+ * in this card has to be filled in before the row reports a number. The previous
+ * default branch said the opposite — "nothing can read this plan, so enter the
+ * spend yourself each period" — and the plans it described are no longer in the
+ * catalogue.
  */
 function slotNeeds(source: string): string {
   switch (source) {
     case 'vercel-gateway':
-      return 'Reads your AI Gateway credit balance and daily spend. Needs the Vercel AI Gateway key in the '
-        + 'settings above this section. Nothing to type here once the allowance is right.';
-    // OpenCode is the one live source justified by what the row does with the
-    // figure rather than by a default: a signed-in OpenCode on this machine works
-    // with no key at all, since the plugin reads that sign-in as a fallback.
+      return 'Reads your AI Gateway balance. Needs the AI Gateway key above.';
+    // The one convenience worth naming: a machine already signed in to OpenCode
+    // works with no key pasted at all, because the server falls back to the
+    // credential in OpenCode's own auth file.
     case 'opencode-usage':
-      return 'Reads OpenCode’s own usage percentage. Needs the OpenCode key in the settings above this '
-        + 'section, unless OpenCode is already signed in on this machine. Nothing to type here.';
+      return 'Reads OpenCode’s usage percentage. Works with no key if OpenCode is signed in on this machine.';
     case 'codex-usage':
-      return 'Reads the plan’s quota through BB’s Codex provider. No key here: enable that provider and sign in '
-        + 'on BB’s Providers page. Nothing to type here.';
+      return 'Reads your plan’s quota through BB’s Codex provider. Nothing to enter — sign in on BB’s Providers page.';
     default:
-      return 'Nothing can read this plan, so enter the spend yourself each period. Allowance and spend are both '
-        + 'required; the renewal day sets the period.';
+      // Unreachable while every catalogue kind is read live, and written as a
+      // neutral statement rather than an instruction so that a future source
+      // added without its own sentence cannot tell the reader to type a figure
+      // the collector would ignore.
+      return 'This subscription is read automatically. Nothing to enter here.';
   }
 }
 
@@ -88,10 +93,11 @@ function Field({
     <div>
       <label htmlFor={id} className="text-xs font-medium">
         {field.label}
-        {/* Not a red asterisk: this form has no validation pass that could fail
-            it, and a required marker on a field with a working default would be
-            wrong — each of these already holds the kind's figure. The mark says
-            "the row depends on this", which is what the reader is asking. */}
+        {/* Still driven by the server's rule rather than removed outright: the
+            picker is the one field marked, because a tracked slot cannot exist
+            without a subscription named. No figure is marked any more — every
+            source in the catalogue reads its own numbers and falls back to a
+            catalogue default — so this renders at most once per card. */}
         {field.required ? (
           <span className="ml-1 text-[11px] font-normal text-muted-foreground">(required)</span>
         ) : null}
@@ -284,8 +290,8 @@ export function SlotSettingsSection() {
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
         Two saves. The key fields above belong to BB’s settings form and save there; slot changes
-        below save on “Save slots”. A slot shows a percentage only once it has every required field
-        for its subscription.
+        below save on “Save slots”. Nothing in a slot has to be filled in for its row to show a
+        percentage — every subscription in the list is read automatically.
       </p>
       <CredentialsSummary credentials={section.credentials} needed={neededCredentials()} />
       {section.slots.map(slot => {
@@ -304,18 +310,14 @@ export function SlotSettingsSection() {
           : (choice?.label ?? `Slot ${slot.index + 1}`);
         const isOpen = open[slot.index] === true;
         const source = isChosenKind(kind) ? KIND_META[kind as SubscriptionKind].source : null;
-        // Which fields are drawn, and which of those are marked. A field that
-        // does not apply is not rendered at all: showing it greyed out would
-        // still leave five boxes in every card and the reader counting them.
+        // Which fields are drawn. A field that does not apply is not rendered at
+        // all: showing it greyed out would still leave boxes in every card and
+        // the reader counting them. The `required` flag is carried through from
+        // the server rather than derived here, because the (required) marker and
+        // its explanation have to come from one rule.
         const visible = slot.fields
           .filter(field => rulesFor(field, kind).applies)
           .map(field => ({ field, required: rulesFor(field, kind).required }));
-        const requiredLabels = visible
-          .filter(entry => entry.required && !entry.field.key.endsWith('Kind'))
-          // The parenthetical is dropped rather than lowercased with the rest:
-          // "allowance per period (usd)" is what a plain `toLowerCase()` prints,
-          // and a currency code in lowercase reads as a typo.
-          .map(entry => entry.field.label.replace(/\s*\(USD\)$/, '').toLowerCase());
 
         return (
           <div key={slot.index} className="rounded-lg border border-[var(--border)]">
@@ -345,11 +347,6 @@ export function SlotSettingsSection() {
                       + 'fields it needs and where its figure comes from.'
                     : slotNeeds(source)}
                 </p>
-                {source !== null && requiredLabels.length > 0 ? (
-                  <p className="mb-3 text-xs text-muted-foreground">
-                    Required here: {requiredLabels.join(', ')}.
-                  </p>
-                ) : null}
                 <div className="grid gap-3 sm:grid-cols-2">
                   {visible.map(({ field, required }) => (
                     <Field

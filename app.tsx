@@ -3,7 +3,6 @@ import { definePluginApp, useRpc, useSettings } from '@get-bb/plugin-sdk/app';
 import { SlotSettingsSection } from './components/SlotSettings.js';
 import type { rpcContract } from './server.js';
 import type { SlotSnapshot, Snapshot } from './collector.js';
-import { KIND_META } from './config.js';
 import { CombinedChart } from './components/CombinedChart.js';
 import { SlotRow } from './components/SlotRow.js';
 
@@ -35,50 +34,43 @@ function useSnapshot() {
 /**
  * First-run setup, spelled out for whoever just installed this.
  *
- * Ordered by what has to happen first, and each step names the provider it is
- * for rather than presenting every key as mandatory. The two live keys are only
- * needed if a slot tracks that provider — Codex reads BB's own provider sign-in,
- * and a hand-entered plan needs no key at all — which the earlier version of
- * this list did not say, so a user tracking only Claude went looking for an
- * OpenCode key they would never use.
+ * Four steps at most, and the honest ordering is: one optional paste, then pick
+ * subscriptions. Two of the three providers need nothing at all here — Codex
+ * reads BB's own provider sign-in, and OpenCode works from the credential it
+ * already stores on this machine — so presenting both keys as required was the
+ * previous version's real defect, and it is what made setup feel like work. The
+ * Vercel key has no local file or environment variable this plugin can find, so
+ * it is the one thing that genuinely has to be pasted, once.
  */
 function SetupSteps() {
-  const gatewayDefault = KIND_META['vercel-token-pass'].allowanceUsd;
   const steps = [
     {
-      title: 'Add the key for whichever provider you track',
-      detail: 'Vercel Token Pass needs the vck_ AI Gateway key; OpenCode Go needs the oc_s_ key. '
-        + 'Add only the ones you track — a slot on any other plan below needs neither.',
+      title: 'Vercel Token Pass: paste the AI Gateway key once',
+      detail: 'The vck_ key, in the key field above the slots. This is the only provider that needs '
+        + 'anything pasted — there is no local file this plugin can read it from.',
     },
     {
-      title: 'For a Codex slot, turn on BB’s Codex provider instead',
-      detail: 'bb plugin enable provider-codex, then sign in on Settings → Providers. This plugin never '
-        + 'reads an OpenAI key itself; that provider answers with the plan’s own quota.',
+      title: 'Codex: nothing to do here',
+      detail: 'It reads your plan’s quota through BB’s own Codex provider. Sign in on BB’s Providers '
+        + 'page if you have not already; nothing goes in this plugin.',
+    },
+    {
+      title: 'OpenCode Go: nothing to do if OpenCode is signed in',
+      detail: 'It reads OpenCode’s usage percentage, using the credential OpenCode already stores on '
+        + 'this machine. Paste the OpenCode key only if that sign-in is missing.',
     },
     {
       title: 'Pick a subscription in a slot',
-      detail: 'All five slots are yours to fill. The slot then shows only the fields its subscription '
-        + 'uses, and marks the ones it needs.',
-    },
-    {
-      title: 'Check the figures it asked for',
-      detail: `An allowance is required for a plan you enter by hand, and defaults to the vendor's figure `
-        + `for the ones read live — $${gatewayDefault} for Vercel Token Pass. `
-        + 'The renewal day is a fallback: a provider that publishes its own reset overrides it.',
-    },
-    {
-      title: 'Save, then look for a percentage',
-      detail: '“Save slots” saves the slots; the key fields above belong to BB’s settings form and save '
-        + 'there. When it worked, the slot’s row shows a percentage used and the date it resets. '
-        + '“Not configured” beside the row means a key is missing or was rejected.',
+      detail: 'All five slots are yours to fill, and a slot can be emptied again by setting it back '
+        + 'to “Not tracked”. The row shows a percentage and its reset date as soon as one is picked.',
     },
   ];
   return (
     <div className="rounded-lg border border-dashed border-border px-4 py-6">
       <h2 className="text-sm font-medium">Set up subscription tracking</h2>
       <p className="mt-1 text-xs text-muted-foreground">
-        A key per provider you track, a figure per plan, then a percentage on the row. The keys stay
-        on this machine.
+        One optional key, then pick a subscription. Two of the three providers need no setup at all,
+        and the key stays on this machine.
       </p>
       <ol className="mt-4 space-y-3">
         {steps.map((step, i) => (
@@ -97,7 +89,7 @@ function SetupSteps() {
         ))}
       </ol>
       <p className="mt-4 text-xs text-muted-foreground">
-        Find the key fields under Tools → Subscription Pace → Settings, above the slots.
+        Find the key field under Tools → Subscription Pace → Settings, above the slots.
       </p>
     </div>
   );
@@ -110,7 +102,6 @@ function SetupSteps() {
  * what turns "my subscription is missing" into "it needs a number".
  */
 const UNPLOTTED_REASON: Partial<Record<SlotSnapshot['status'], string>> = {
-  unentered: 'no figure entered yet',
   unauthenticated: 'credential missing or rejected',
   unavailable: 'could not be read this time',
 };
