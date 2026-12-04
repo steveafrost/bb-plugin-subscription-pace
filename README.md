@@ -57,7 +57,7 @@ the top with an arrow saying so.
 
 | Source | Endpoint | What it returns |
 | --- | --- | --- |
-| `vercel-gateway` | `GET ai-gateway.vercel.sh/v1/credits` | `{balance, total_used}` — the authoritative live figure |
+| `vercel-gateway` | `GET ai-gateway.vercel.sh/v1/credits` | `{balance, total_used, token_pass}` — the pass's own balance and reset, and the pool figures beside them |
 | `vercel-gateway` | `GET ai-gateway.vercel.sh/v1/report?group_by=day&provider=token-pass` | per-day `total_cost`, for the shape of the curve |
 | `opencode-usage` | `GET opencode.ai/zen/go/v1/usage` | `usage.{rolling,weekly,monthly}.{percent, resetsAt}` |
 | `codex-usage` | `bb.sdk.system.usageLimits()` → BB's `provider-codex` | the plan's own `usedPercent` and reset, with no spend figure to report |
@@ -68,11 +68,14 @@ OpenCode key); no extra token is needed.
 
 Three consequences worth knowing:
 
-- **The report is the authority once it has rows.** The Token Pass report sums to $80.02 of an
-  $80 pass while `/v1/credits` says $2.36 is left. When the report has rows they decide both the
-  shape and the total, so the drawn line cannot disagree with the row above it. The credits pool
-  is the fallback only when the report has no rows at all — it lags, and a lagging report reads as
-  untouched spend.
+- **The pass balance is the authority.** `token_pass.remaining` subtracted from the slot's own
+  allowance is the live figure, with no window arithmetic at all. The per-day report supplies the
+  *shape* of the curve and nothing else: it lags by days, so a report that falls behind reads as
+  untouched spend. Where the endpoint omits `token_pass` — older deployments do — the pool's
+  `total_used` stands in, clamped to the allowance.
+- **The pass publishes its own reset**, as `token_pass.resets_at`, and it overrides the configured
+  renewal day. An endpoint that omits the object falls back to the day in settings, which is why
+  that field exists at all.
 - **OpenCode publishes no history**, only a current percentage and the instant it resets. The
   plugin samples that percentage once a day and keeps the samples, so the line is a single marker
   on the first day and a real trend from the second. Nothing is interpolated between samples.
@@ -166,11 +169,24 @@ extrapolating a hit day from it.
 
 ## Settings
 
-22 fields: two secrets plus four per slot.
+Two credentials, plus per-slot fields that change with the subscription you pick.
 
-- Every slot gets the same four: a subscription picker (`Not tracked` is off), a display name,
-  an allowance and a renewal day. A plan with no readable usage also uses the spend so far this
-  period. That figure's date is not a setting: the plugin stamps it with the day it last changed.
+- **Which fields a slot shows depends on what it tracks.** The collector reads different figures
+  from each source, so the page shows only the ones that source uses. A live slot (Vercel,
+  OpenCode, Codex) has no "spend so far this period" box at all, because that figure is ignored
+  for it; a hand-entered plan has one and requires it. Each card says in a sentence where its
+  figure comes from and whether it needs a key.
+- **Required fields are marked.** The picker is required for any tracked slot, and a manual slot
+  also requires both the allowance and the spend — those two are the whole measurement. A live
+  source divides by its allowance too but carries a catalogue default, so nothing there is
+  marked: the row can produce a number without you touching it.
+- **The renewal day is a fallback everywhere.** Vercel's `/v1/credits` returns
+  `token_pass.resets_at`, OpenCode and Codex publish their own instant, and any of those
+  overrides the configured day. The field decides the period only when the provider returns no
+  reset — so it is never marked as required, and correcting it will not change a row whose
+  provider is answering.
+- **The display name is optional**, and defaults to the subscription's own label. That figure's
+  date is not a setting: the plugin stamps a hand-entered spend with the day it last changed.
 - There is no on/off switch. Picking a subscription turns the slot on and `Not tracked` turns it
   off, so "tracked" and "chosen" cannot disagree — and removing a provider is one control, not
   two. An `Enabled` row left in the host database by an earlier build is ignored, because nothing
@@ -179,6 +195,15 @@ extrapolating a hit day from it.
 Each slot is its own collapsible card, collapsed until you open it. The two live credentials stay
 in the host's settings form above them, as secrets stored `0600` under the plugin's data directory.
 
+**There are two saves.** The key fields belong to BB's settings form, which stores them in its own
+secret files; the slot fields below the section save on **Save slots**. Pasting a key and changing
+an allowance is two saves on two controls, and the page says so.
+
+Above the cards, a summary names each credential the tracked slots depend on and whether it is
+set. It can only report that much: the host never returns a secret to the interface, so the page
+is told a boolean and never a value. A slot that reads "Not configured" is the failure this
+summary exists to explain, because the row alone cannot say which key is missing.
+
 Slots 3–5 start on `Not tracked` and borrow nothing: an untracked slot has no subscription name
 and none of its figures. Once you pick one, its allowance and renewal day default to that
 subscription's guess — confirm them before trusting the line.
@@ -186,7 +211,7 @@ subscription's guess — confirm them before trusting the line.
 ## Development
 
 ```sh
-npm test          # 155 tests
+npm test          # 212 passing, two screenshot fixtures not in the repo
 npx tsc --noEmit
 npm run build
 bb plugin install . --yes

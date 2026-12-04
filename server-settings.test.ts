@@ -20,9 +20,15 @@ const field = (key: string, values = {}) =>
 describe('advertised defaults follow the chosen kind', () => {
   it('advertises the Vercel allowance the collector actually uses', () => {
     const spec = field('slot1Allowance', { slot1Kind: 'vercel-token-pass' });
-    expect(KIND_META['vercel-token-pass'].allowanceUsd).toBe(80);
-    expect(spec.placeholder).toBe(80);
-    expect(spec.description).toContain('$80');
+    // $150 since 2026-11-13, when Vercel raised the grant from $80 for the same
+    // $30 a month. Pinned as a literal rather than read back from KIND_META
+    // alone: the point of this test is that the advertised figure matches the
+    // one the collector divides by, and asserting `meta === meta` would pass
+    // while both were stale together — which is how $80 survived the change.
+    expect(KIND_META['vercel-token-pass'].allowanceUsd).toBe(150);
+    expect(spec.placeholder).toBe(150);
+    expect(spec.description).toContain('$150');
+    expect(spec.description).not.toContain('$80');
   });
 
   it('advertises no dollar default for OpenCode, because there is no single one', () => {

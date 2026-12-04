@@ -12,7 +12,7 @@ import { createSampleStore } from './sources/opencode-history.js';
 import { createStampStore } from './sources/manual-stamp.js';
 import { createSlotStore, kindChoices, type SlotValues } from './slots-store.js';
 import {
-  KIND_META, NO_KIND, SLOT_COUNT, isChosenKind, readSlots,
+  KIND_META, NO_KIND, SLOT_COUNT, isChosenKind, readSlots, type Source,
 } from './config.js';
 
 /** The subset of `providerStates()` this plugin reads, named so it stays checkable. */
@@ -95,8 +95,34 @@ export const rpcContract = defineRpcContract({
           /** What an unset field reads as, so the UI need not guess. */
           placeholder: z.union([z.string(), z.number()]).nullable(),
           options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+          /** Whether this field does anything for the kind the slot stores now. */
+          applies: z.boolean(),
+          /** Whether that kind needs a value here before it can report a number. */
+          required: z.boolean(),
+          /**
+           * The same two judgements for every state the slot can be in, so the
+           * page can redraw the moment the picker changes instead of showing
+           * the previous kind's fields until the save lands.
+           */
+          conditions: z.record(z.string(), z.object({
+            applies: z.boolean(),
+            required: z.boolean(),
+          })),
         })),
       })),
+      /**
+       * The host's two secrets as "set or not".
+       *
+       * Only a boolean crosses this RPC. The host owns secret storage and the
+       * app is never given a value — `useSettings()` excludes secrets outright —
+       * so without this the settings page cannot tell an unconfigured install
+       * which key is still outstanding, which is the whole of its first-run
+       * problem.
+       */
+      credentials: z.object({
+        gatewayApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
+        opencodeApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
+      }),
     }).strict(),
   },
   saveSlotSettings: {
@@ -115,12 +141,70 @@ export const rpcContract = defineRpcContract({
  * page can show one collapsible card per slot instead.
  */
 /**
+ * One judgement about one field for one kind.
+ *
+ * `applies` answers "does the collector read this for that kind at all?", and
+ * `required` answers "can the row show a number without it?". They are separate
+ * because they fail separately: every slot used to show all five fields, so a
+ * Vercel slot displayed a spend box whose value the collector discards, and a
+ * reader who filled all five still saw nothing and had nothing to tell them
+ * which field was the one that mattered.
+ */
+export type FieldApplicability = { applies: boolean; required: boolean };
+
+/**
+ * The rules, in one place, keyed by kind.
+ *
+ * Each kind is judged by the source its metadata names rather than by a list of
+ * kinds, so a new subscription that reuses an existing source needs nothing
+ * added here. The three live sources are not judged alike in one respect only —
+ * Vercel's allowance is the denominator of its percentage and OpenCode's is a
+ * figure the row can be scaled against — and that difference is written where
+ * the description already has to explain it, not as a fourth rule.
+ */
+function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay' | 'ManualSpend'): FieldApplicability {
+  const source = isChosenKind(kind) ? KIND_META[kind].source : null;
+  switch (field) {
+    case 'Kind':
+      // An untracked slot is finished, not incomplete: "Not tracked" is a valid
+      // answer, so the picker is not marked as something left undone.
+      return { applies: true, required: source !== null };
+    case 'Label':
+      // Nothing to name when nothing is tracked, and the default name is the
+      // kind's own — a slot that has never been picked has no kind to borrow.
+      return { applies: source !== null, required: false };
+    case 'Allowance':
+      if (source === null) return { applies: false, required: false };
+      // Only a hand-entered plan needs this before it reports anything: a live
+      // source divides by it but carries a catalogue default, and requiring a
+      // field that is already filled would teach the reader to ignore the mark.
+      return { applies: true, required: source === 'manual' };
+    case 'RenewalDay':
+      // Never required: every source falls back to the catalogue day, and for a
+      // live source the provider's own reset wins anyway.
+      return { applies: source !== null, required: false };
+    case 'ManualSpend':
+      // The field that made this page confusing. A live source ignores it
+      // outright (`readVercelSpend` and its siblings never see it), so showing
+      // it invited a figure that changed nothing on screen.
+      return { applies: source === 'manual', required: source === 'manual' };
+  }
+}
+
+/** Every field's rule for every state the picker can be in. */
+function conditionsFor(field: Parameters<typeof applicability>[1]): Record<string, FieldApplicability> {
+  const conditions: Record<string, FieldApplicability> = {};
+  for (const choice of kindChoices()) conditions[choice.value] = applicability(choice.value, field);
+  return conditions;
+}
+
+/**
  * Exported for the test that pins each kind's advertised default.
  *
- * Every slot is laid out the same way now, so the five fields below are the same
- * five for all of them: what the slot tracks, what to call it, and the three
- * figures the plugin cannot read from a provider. Nothing here is fixed to a
- * subscription, which is what lets a provider be chosen and dropped freely.
+ * Every slot carries the same five possible fields, but only the ones the chosen
+ * kind reads are shown: what the slot tracks, what to call it, and the figures
+ * that source actually uses. Nothing here is fixed to a subscription, which is
+ * what lets a provider be chosen and dropped freely.
  */
 export function slotFieldSpecs(values: SlotValues) {
   const fields: {
@@ -129,6 +213,9 @@ export function slotFieldSpecs(values: SlotValues) {
     value: string | number | boolean | null;
     placeholder: string | number | null;
     options?: { value: string; label: string }[];
+    applies: boolean;
+    required: boolean;
+    conditions: Record<string, FieldApplicability>;
   }[] = [];
   for (let index = 0; index < SLOT_COUNT; index++) {
     const n = index + 1;
@@ -139,15 +226,27 @@ export function slotFieldSpecs(values: SlotValues) {
     // trusting the field would have re-entered a figure the collector never
     // used, and nothing would have said so.
     const allowanceMeta = KIND_META[(isChosenKind(chosen) ? chosen : 'manual') as keyof typeof KIND_META];
-    fields.push({
+    const source: Source | null = isChosenKind(chosen) ? allowanceMeta.source : null;
+    const add = (field: {
+      key: string; kind: 'boolean' | 'number' | 'select' | 'text';
+      label: string; description: string;
+      value: string | number | boolean | null;
+      placeholder: string | number | null;
+      options?: { value: string; label: string }[];
+    }, fieldName: Parameters<typeof applicability>[1]) => {
+      const current = applicability(chosen, fieldName);
+      fields.push({ ...field, ...current, conditions: conditionsFor(fieldName) });
+    };
+
+    add({
       key: `slot${n}Kind`, kind: 'select',
       label: 'Subscription',
       description: 'Leave on “Not tracked” unless you want this slot filled.',
       value: isChosenKind(chosen) || chosen === NO_KIND ? chosen : null,
       placeholder: NO_KIND,
       options: kindChoices(),
-    });
-    fields.push({
+    }, 'Kind');
+    add({
       key: `slot${n}Label`, kind: 'text',
       label: 'Display name',
       description: `Optional. Defaults to ${allowanceMeta.label}.`,
@@ -155,54 +254,69 @@ export function slotFieldSpecs(values: SlotValues) {
         ? values[`slot${n}Label`] as string
         : null,
       placeholder: allowanceMeta.label,
-    });
+    }, 'Label');
     // A zero allowance is the one value that means "no dollar figure", so it is
     // never advertised as a default: `$0` in a number field reads as a limit of
     // zero rather than as "this provider does not publish dollars". OpenCode is
     // the case — its percentage is of a per-model limit, so the plugin holds no
     // figure until the user supplies their model's.
     const known = allowanceMeta.allowanceUsd > 0;
-    fields.push({
+    add({
       key: `slot${n}Allowance`, kind: 'number',
       label: 'Allowance per period (USD)',
-      // The unknown-allowance branch must state both states, because this figure
-      // is used conditionally. It used to promise an estimate unconditionally:
-      // "enter that model's monthly limit to see an estimated spend worked out
-      // from that percentage". That only holds when the percentage shown is a
-      // share of the allowance typed here. OpenCode's headline is now its weekly
-      // window, measured against a different cap, so entering 100 produced no
-      // estimate and the row read "no dollar limit set" — the description
-      // described a behaviour the collector no longer has in the common case.
-      // It is still used when the monthly window is the one driving the row
-      // (`percentOfAllowance`), which is the fallback when no weekly reading is
-      // available, so neither "always" nor "never" is true.
-      description: known
-        ? `Defaults to $${allowanceMeta.allowanceUsd}; set your plan's real figure.`
-        : 'No default: this provider reports a percentage of a per-model limit, and does not say '
-          + "which model. Enter that model's monthly limit to derive spend when the monthly window "
-          + 'drives this row. While the weekly window drives it, no dollar figure can be worked out: '
-          + 'that percentage is measured against a different cap.',
+      // Three states, because the figure means three different things and one
+      // sentence used to serve all of them. The unknown-allowance branch must
+      // state both states, because this figure is used conditionally. It used to
+      // promise an estimate unconditionally: "enter that model's monthly limit to
+      // see an estimated spend worked out from that percentage". That only holds
+      // when the percentage shown is a share of the allowance typed here.
+      // OpenCode's headline is now its weekly window, measured against a
+      // different cap, so entering 100 produced no estimate and the row read "no
+      // dollar limit set" — the description described a behaviour the collector
+      // no longer has in the common case. It is still used when the monthly
+      // window is the one driving the row (`percentOfAllowance`), which is the
+      // fallback when no weekly reading is available, so neither "always" nor
+      // "never" is true.
+      description: source === 'codex-usage'
+        // A nominal scale: the provider reports a share of a plan it never
+        // prices, so a catalogue figure here is how the chart is drawn, not a
+        // measurement. Said plainly, because a default that looks like a real
+        // allowance is what the row's `≈` notation exists to avoid.
+        ? `A scale, not a measurement: this plan reports a share of itself and no price. `
+          + `Defaults to $${allowanceMeta.allowanceUsd}; enter your plan's monthly price if you want the row to derive spend from it.`
+        : source === 'opencode-usage'
+          ? 'No default: this provider reports a percentage of a per-model limit, and does not say '
+            + "which model. Enter that model's monthly limit to derive spend when the monthly window "
+            + 'drives this row. While the weekly window drives it, no dollar figure can be worked out: '
+            + 'that percentage is measured against a different cap.'
+          : source === 'vercel-gateway'
+            ? `Defaults to $${allowanceMeta.allowanceUsd}. The percentage and the dollars on this row `
+              + 'both divide by this figure, so correct it if your pass is a different size.'
+            : `Defaults to $${allowanceMeta.allowanceUsd}; set your plan's real figure. `
+              + 'Your spend is divided by this to make the percentage, and the row prints dollars against it.',
       value: typeof values[`slot${n}Allowance`] === 'number' ? values[`slot${n}Allowance`] as number : null,
       placeholder: known ? allowanceMeta.allowanceUsd : 'not set',
-    });
-    fields.push({
+    }, 'Allowance');
+    add({
       key: `slot${n}RenewalDay`, kind: 'number',
       label: 'Renewal day of the month',
-      // Names both providers that publish a reset, and which one does not. The
-      // earlier wording credited only OpenCode, so a Codex slot whose date came
-      // from the provider read as though it had been taken from this field.
-      description: `Defaults to ${allowanceMeta.renewalDay}. Used only where the provider publishes no reset: `
-        + 'OpenCode and Codex report an exact one and override this; Vercel does not, so its day comes from here.',
+      // Vercel now publishes `token_pass.resets_at`, and that wins. The wording
+      // this replaced still said Vercel "does not [publish a reset], so its day
+      // comes from here", which told the reader to fix a field the collector had
+      // stopped reading — and left them no way to know the date was right.
+      description: `Fallback only, default ${allowanceMeta.renewalDay}. `
+        + 'Every source that publishes its own reset — Vercel, OpenCode and Codex all do — overrides this. '
+        + 'It decides the period only when the provider returns no reset.',
       value: typeof values[`slot${n}RenewalDay`] === 'number' ? values[`slot${n}RenewalDay`] as number : null,
       placeholder: allowanceMeta.renewalDay,
-    });
-    fields.push({
+    }, 'RenewalDay');
+    add({
       key: `slot${n}ManualSpend`, kind: 'number',
       label: 'Spend so far this period (USD)',
       description: 'One number per period, for a plan that publishes no readable usage. The plugin dates it the day you change it.',
       value: typeof values[`slot${n}ManualSpend`] === 'number' ? values[`slot${n}ManualSpend`] as number : null,
       placeholder: 'not entered',
-    });
+    }, 'ManualSpend');
   }
   return fields;
 }
@@ -408,11 +522,29 @@ export default function plugin(bb: BbPluginApi) {
         list.push(field);
         byIndex.set(index, list);
       }
+      // Read here because only the server can: the host never returns a secret
+      // to the app, so "is it set?" has to be answered on this side. A length
+      // check is the whole of what this does with each value — nothing from
+      // here can reach the response except the boolean beside it.
+      const stored = await credentialsHandle.get() as Record<string, unknown>;
+      const isSet = (name: string) =>
+        typeof stored[name] === 'string' && (stored[name] as string).trim().length > 0;
+      const credentials = {
+        gatewayApiKey: {
+          label: 'Vercel AI Gateway API key',
+          isSet: isSet('gatewayApiKey'),
+        },
+        opencodeApiKey: {
+          label: 'OpenCode API key',
+          isSet: isSet('opencodeApiKey'),
+        },
+      };
       return {
         slots: Array.from({ length: SLOT_COUNT }, (_, index) => ({
           index,
           fields: byIndex.get(index) ?? [],
         })),
+        credentials,
       };
     },
     saveSlotSettings: async ({ values }) => {

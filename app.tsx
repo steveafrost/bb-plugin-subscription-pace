@@ -3,6 +3,7 @@ import { definePluginApp, useRpc, useSettings } from '@get-bb/plugin-sdk/app';
 import { SlotSettingsSection } from './components/SlotSettings.js';
 import type { rpcContract } from './server.js';
 import type { SlotSnapshot, Snapshot } from './collector.js';
+import { KIND_META } from './config.js';
 import { CombinedChart } from './components/CombinedChart.js';
 import { SlotRow } from './components/SlotRow.js';
 
@@ -32,35 +33,53 @@ function useSnapshot() {
 }
 
 /**
- * First-run setup, spelled out for whoever just installed this: the two keys
- * the panel reads with, and the allowance and renewal day it cannot detect.
+ * First-run setup, spelled out for whoever just installed this.
+ *
+ * Ordered by what has to happen first, and each step names the provider it is
+ * for rather than presenting every key as mandatory. The two live keys are only
+ * needed if a slot tracks that provider — Codex reads BB's own provider sign-in,
+ * and a hand-entered plan needs no key at all — which the earlier version of
+ * this list did not say, so a user tracking only Claude went looking for an
+ * OpenCode key they would never use.
  */
 function SetupSteps() {
+  const gatewayDefault = KIND_META['vercel-token-pass'].allowanceUsd;
   const steps = [
     {
-      title: 'Add your Vercel AI Gateway key',
-      detail: 'The vck_ key bb already calls the AI Gateway with. Read only: it asks for the credit balance and daily spend.',
+      title: 'Add the key for whichever provider you track',
+      detail: 'Vercel Token Pass needs the vck_ AI Gateway key; OpenCode Go needs the oc_s_ key. '
+        + 'Add only the ones you track — a slot on any other plan below needs neither.',
     },
     {
-      title: 'Add your OpenCode key',
-      detail: 'The oc_s_ key bb already calls OpenCode with. It is sent as a Bearer token; OpenCode rejects it in a header.',
+      title: 'For a Codex slot, turn on BB’s Codex provider instead',
+      detail: 'bb plugin enable provider-codex, then sign in on Settings → Providers. This plugin never '
+        + 'reads an OpenAI key itself; that provider answers with the plan’s own quota.',
     },
     {
-      title: 'Check each allowance',
-      detail: 'Vercel Token Pass is $80 by default. OpenCode Go has no default: it reports a share '
-        + 'of a per-model limit it never names, and the window that drives its row is measured '
-        + 'against a different cap than its monthly one, so no dollar figure can be worked out. '
-        + 'The rest are placeholders — set the real figure.',
+      title: 'Pick a subscription in a slot',
+      detail: 'All five slots are yours to fill. The slot then shows only the fields its subscription '
+        + 'uses, and marks the ones it needs.',
     },
     {
-      title: 'Pick what each slot tracks',
-      detail: 'All five slots are yours to fill. Pick a subscription per slot, or leave one on “Not tracked” and it measures nothing.',
+      title: 'Check the figures it asked for',
+      detail: `An allowance is required for a plan you enter by hand, and defaults to the vendor's figure `
+        + `for the ones read live — $${gatewayDefault} for Vercel Token Pass. `
+        + 'The renewal day is a fallback: a provider that publishes its own reset overrides it.',
+    },
+    {
+      title: 'Save, then look for a percentage',
+      detail: '“Save slots” saves the slots; the key fields above belong to BB’s settings form and save '
+        + 'there. When it worked, the slot’s row shows a percentage used and the date it resets. '
+        + '“Not configured” beside the row means a key is missing or was rejected.',
     },
   ];
   return (
     <div className="rounded-lg border border-dashed border-border px-4 py-6">
       <h2 className="text-sm font-medium">Set up subscription tracking</h2>
-      <p className="mt-1 text-xs text-muted-foreground">Two keys and two numbers. The keys stay on this machine.</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        A key per provider you track, a figure per plan, then a percentage on the row. The keys stay
+        on this machine.
+      </p>
       <ol className="mt-4 space-y-3">
         {steps.map((step, i) => (
           <li key={step.title} className="flex gap-3">
@@ -77,7 +96,9 @@ function SetupSteps() {
           </li>
         ))}
       </ol>
-      <p className="mt-4 text-xs text-muted-foreground">Find these under Tools → Subscription Pace → Settings.</p>
+      <p className="mt-4 text-xs text-muted-foreground">
+        Find the key fields under Tools → Subscription Pace → Settings, above the slots.
+      </p>
     </div>
   );
 }
