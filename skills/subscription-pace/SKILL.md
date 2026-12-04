@@ -61,7 +61,7 @@ the figure was changed. Present the distinction rather than calling all of it "u
 1. `gatewayApiKey` — a Vercel **AI Gateway** key (`vck_…`, Vercel → AI Gateway → API Keys).
 2. `opencodeApiKey` — the OpenCode key (`oc_s…`, from the OpenCode console or `~/.pi/agent/auth.json`).
 3. Per slot, an allowance and a renewal day. Once a slot names a subscription they default to
-   that subscription's guess ($80 Token Pass on the Vercel team cycle's 20th, $100 Claude, $10
+   that subscription's guess ($150 Token Pass, $100 Claude, $10
    Copilot) — confirm them; they are guesses. **OpenCode Go has no default at all**: its
    percentage is of a per-model limit the endpoint does not name, and the weekly window that
    drives the headline is measured against a different cap than the monthly one, so entering a
@@ -83,22 +83,22 @@ update it when the amount differs rather than expecting the row to go blank.
 
 Neither key needs to be created for this plugin: use the ones bb already calls these services
 with. Never ask for or print a key value. A Vercel **gateway** key cannot read the team billing
-period (it is a different credential class from an account token), which is why the Token Pass
-renewal day is configured rather than discovered.
+period as an account figure, but `/v1/credits` does return the pass's own `token_pass.resets_at`,
+so the configured renewal day is a fallback for that slot rather than its only source.
 
 ## What each source can and cannot do
 
-- **Vercel**: `/v1/credits` is the authoritative live balance; `/v1/report` supplies the daily
-  shape. The two disagree — the pass-only report sums to $80.02 of an $80 pass while credits
-  says $2.31 is left — and the report is what the row prints while it has rows. It lags by
-  several days, so when it returns none at all the fallback is `min(total_used, allowance)`
-  against the slot's configured allowance: the pass is drawn down before the gateway's own $5
-  credit, so pass spend never exceeds the pass. The percentage is `spend / that same allowance`,
-  never `/ $80` — a pass larger than the catalogue's default would otherwise print dollars
-  against the configured figure and a percentage against the constant.
-  Subtracting the $5 instead credited an exhausted pass back to 97%, which is the defect this
-  replaced. Either way the two can disagree by a few cents, which is why the chart's last point
-  is pinned to the row's figure rather than to the report's own total.
+- **Vercel**: `/v1/credits` is authoritative, and `token_pass` is the part that describes the
+  pass — `remaining` and `resets_at`. Read it. `balance` and `total_used` beside it describe the
+  whole AI Gateway pool and `total_used` is a **lifetime** figure, so it is the last resort, not
+  the first: the row once read the pool total, clamped it to a monthly allowance, and pinned at
+  100% while the pass had $29.23 of $150 left. Spend is `allowance - token_pass.remaining`,
+  clamped at zero for a topped-up pass. `/v1/report?provider=token-pass` supplies the daily
+  shape and stands in for the total only when `token_pass` is absent. It also returns **402**
+  outright while the gateway balance is negative, so an empty report is normal and must not
+  blank a row whose balance answered. The percentage is always `spend / the slot's configured
+  allowance`, never a constant. The chart's last point is pinned to the row's figure, so a
+  lagging report cannot contradict the headline.
 - **OpenCode**: `/usage` returns `rolling`, `weekly` and `monthly` percentages plus the exact
   `resetsAt` for each. There is **no history and no dollar spend**; `/usage/history`, `/credits`,
   `/ledger`, `/limits` and every similar path 404. Its line is one point by nature.

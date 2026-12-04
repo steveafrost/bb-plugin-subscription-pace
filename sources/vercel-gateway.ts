@@ -4,27 +4,26 @@ import type { Measure, SourceResult } from './types.js';
 export type { SourceResult } from './types.js';
 
 /**
- * Vercel Token Pass, measured two ways from one credential.
+ * Vercel Token Pass, measured from the pass's own balance.
  *
- * The percentage is a share of the slot's *configured* allowance, never of the
- * $80 the catalogue advertises. Vercel's pool arithmetic below is written for
- * an $80 pass, but a pass is only $80 at the price it launched at: an account on
- * a larger one types its real figure into settings, and the row prints its
- * dollars against that figure. Dividing the percentage by a constant instead
- * made one row state two different truths — "$35.28 of $150.00 spent" beside a
- * "44%" that was 35.28/80 — and every pace verdict inherited it.
+ * The percentage is a share of the slot's *configured* allowance, never of a
+ * constant. An account on a larger pass types its real figure into settings,
+ * and the row prints its dollars against that figure. Dividing by a constant
+ * instead made one row state two different truths — "$35.28 of $150.00 spent"
+ * beside a "44%" that was 35.28/80 — and every pace verdict inherited it.
  *
- * `/v1/credits` is the authoritative number: it returns `balance` and
- * `total_used`, which sum to a constant ($85 here — the $80 Token Pass credit
- * plus the $5 AI Gateway monthly credit). The pass has no separate balance
- * endpoint, so this is the closest thing to a ledger Vercel publishes, and it
- * is live rather than a lagging report.
+ * `/v1/credits` answers for the pass directly: `token_pass.remaining` is the
+ * pass's own balance and `token_pass.resets_at` its own reset, both live. That
+ * object was added to the response after this source was written, and reading
+ * only the sibling `balance`/`total_used` (which describe the whole AI Gateway
+ * pool, not the pass) is what pinned the row at 100%: the pool's `total_used` is
+ * a lifetime figure, so clamping it to a monthly allowance always yields the
+ * full allowance. See the `Credits` type for the full account.
  *
- * `/v1/report?group_by=day` supplies the daily shape for the chart. It lags by
- * several days, so it is never used for the headline total — only the credits
- * endpoint is. Mixing the two is what produced the earlier "$16 spent" reading:
- * the report was summed over the wrong window and the month-to-date slice
- * missed the 20-31 October burn entirely.
+ * `/v1/report?group_by=day` supplies the daily shape for the chart, and its
+ * total stands in when the pass object is absent. It lags by several days. It
+ * also returns 402 outright while the gateway balance is negative, so a report
+ * that fails must not be treated as a failed read of the balance.
  *
  * Only 401 means a bad key. A 403 is what this key gets from every *platform*
  * billing path (`/v2/teams/...`), which is expected and is not a credential
@@ -40,11 +39,39 @@ export function classifyGateway(status: number): 'ok' | 'unauthenticated' | 'una
   return 'unavailable';
 }
 
-type Credits = { balance: number; totalUsed: number };
+/**
+ * What `/v1/credits` reports.
+ *
+ * `balance` and `total_used` are the *AI Gateway pool*, not the Token Pass: the
+ * pool is funded by anything you buy on top and by the pass alike, so
+ * `total_used` is a lifetime figure for the key and says nothing about how much
+ * of this period's pass is gone. It read 218 against a 150 pass on 2026-12-04.
+ *
+ * `token_pass` is the only field that describes the pass itself, and it was
+ * added to the response after this source was written. Ignoring it is what made
+ * the row sit at 100%: with no report rows (the endpoint returns 402 while the
+ * gateway balance is negative) the fallback clamped the pool's lifetime
+ * `total_used` to the allowance, and any lifetime total exceeds any monthly
+ * allowance, so the row pinned to full every time. The pass actually had $29.23
+ * of $150 left — 80%, not 100%.
+ */
+type Credits = {
+  balance: number;
+  totalUsed: number;
+  /** Dollars of pass credit left this period, when the endpoint names the pass. */
+  passRemaining: number | null;
+  /** The pass's own reset instant, which makes `renewalDay` unnecessary. */
+  passResetsAt: string | null;
+};
 
-/** The pool the pass draws on: $80 of Token Pass credit plus the $5 Gateway credit. */
-export const TOKEN_PASS_CREDIT_USD = 80;
-const GATEWAY_MONTHLY_CREDIT_USD = 5;
+/**
+ * The pass's credit, per Vercel's docs.
+ *
+ * $150 since 2026-11-13, up from $80 for the same $30 a month. Kept as the
+ * catalogue default so a fresh install measures against the figure Vercel
+ * actually grants rather than the one it used to.
+ */
+export const TOKEN_PASS_CREDIT_USD = 150;
 
 async function readCredits(
   key: string,
@@ -58,13 +85,30 @@ async function readCredits(
   });
   const status = classifyGateway(response.status);
   if (status !== 'ok') return { ok: false, reason: status };
-  const body = await response.json() as { balance?: unknown; total_used?: unknown };
+  const body = await response.json() as {
+    balance?: unknown;
+    total_used?: unknown;
+    token_pass?: { remaining?: unknown; resets_at?: unknown } | null;
+  };
   const balance = Number(body.balance);
   const totalUsed = Number(body.total_used);
   if (!Number.isFinite(balance) || !Number.isFinite(totalUsed)) {
     return { ok: false, reason: 'unavailable' };
   }
-  return { balance, totalUsed };
+  // An absent or unusable `token_pass` is not a failed read: the pool figures
+  // above still parsed, and older deployments of the endpoint omit it. The
+  // caller falls back to the pool arithmetic exactly as it did before.
+  const remaining = Number(body.token_pass?.remaining);
+  const resetsAt = typeof body.token_pass?.resets_at === 'string'
+    && !Number.isNaN(Date.parse(body.token_pass.resets_at))
+    ? body.token_pass.resets_at
+    : null;
+  return {
+    balance,
+    totalUsed,
+    passRemaining: Number.isFinite(remaining) && remaining >= 0 ? remaining : null,
+    passResetsAt: resetsAt,
+  };
 }
 
 async function readReport(
@@ -95,31 +139,47 @@ export async function readVercelSpend(
   // The slot's own allowance is the denominator for both the percentage and the
   // fallback cap. A non-positive figure cannot reach here (`readSlot` falls back
   // to the kind's default), but dividing by it would produce Infinity rather
-  // than a number, so the catalogue's $80 stands in instead.
+  // than a number, so the catalogue's $150 stands in instead.
   const allowanceUsd = args.allowanceUsd > 0 ? args.allowanceUsd : TOKEN_PASS_CREDIT_USD;
   try {
     const credits = await readCredits(key, request, signal);
     if ('ok' in credits) return credits;
 
-    // Token Pass credit is consumed before the gateway's own monthly credit, so
-    // while the pool still holds free-tier money the pass is already spent out.
-    // Attributing the untouched free credit to the pass is what made an
-    // exhausted pass read 97%: the pool is $85 ($80 pass + $5 free), balance
-    // was $2.28, and total_used minus $5 credited that $2.28 back to the pass.
-    //
-    // The report names the price per provider, so ask it rather than infer:
-    // token-pass spend is the pass, and everything else came from the free tier.
+    // The report supplies the shape of the curve and nothing else. It is asked
+    // for regardless of which total wins below, and it returns nothing at all
+    // while the gateway balance is negative — 402 on every path, including the
+    // one that never reads a model. A source that treated that as a failed read
+    // would blank a row whose balance was answered perfectly well.
     const daily = await readReport(key, args.start, args.end, request, signal);
     const measured = daily.length > 0 ? daily : [];
     const reported = measured.reduce((sum, entry) => sum + entry.usd, 0);
 
-    // The report lags, so when it has no rows at all fall back to the pool
-    // arithmetic. The pass is drawn down before the gateway's own credit, so
-    // pass spend never exceeds the pass itself: capping at the allowance keeps
-    // the fallback from inventing credit, which is what `total_used - 5` did.
-    const spentUsd = measured.length > 0
-      ? reported
-      : Math.min(credits.totalUsed, allowanceUsd);
+    // Three sources of truth, in order of how much they actually describe the
+    // pass:
+    //
+    //   1. `token_pass.remaining` — the pass's own balance, live. `allowance -
+    //      remaining` is this period's spend with no window arithmetic at all.
+    //   2. the report's `provider=token-pass` rows — the pass's spend per day,
+    //      summed over the period.
+    //   3. the pool's lifetime `total_used`, clamped, which is only ever a
+    //      guess that the pool is the pass and has been used since the epoch.
+    //
+    // The pass wins over the report when both answer. The report lags by days,
+    // so a fresh reading from the pass is the more current of the two, and the
+    // collector rescales the report's shape onto whatever percentage this
+    // yields, which keeps the drawn line and the headline in agreement.
+    const passSpent = credits.passRemaining === null
+      ? null
+      // Clamped at zero rather than allowed negative: a pass topped up between
+      // periods can report more left than the allowance configured here, and
+      // "-$10.00 of $150.00 spent" is not a thing the row should print.
+      : Math.max(0, allowanceUsd - credits.passRemaining);
+
+    const spentUsd = passSpent !== null
+      ? passSpent
+      : measured.length > 0
+        ? reported
+        : Math.min(credits.totalUsed, allowanceUsd);
 
     const lastActivity = measured.length > 0 ? measured[measured.length - 1]!.day : null;
 
@@ -127,9 +187,9 @@ export async function readVercelSpend(
       usedPercent: spentUsd / allowanceUsd * 100,
       spentUsd,
       daily: measured,
-      // Vercel publishes no billing period to this credential; the configured
-      // renewal day decides the window.
-      resetsAt: null,
+      // The pass publishes its own reset, so the configured renewal day is a
+      // fallback rather than the rule for this slot.
+      resetsAt: credits.passResetsAt,
       lastActivity,
       windows: [],
     };
@@ -140,5 +200,5 @@ export async function readVercelSpend(
   }
 }
 
-/** The $80 the docs promise, kept next to the code that assumes it. */
+/** The $150 the docs promise, kept next to the code that assumes it. */
 export const ALLOWANCE_USD = TOKEN_PASS_CREDIT_USD;

@@ -22,12 +22,48 @@ const slotValues = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/**
+ * An $80 pass, stated rather than defaulted.
+ *
+ * These were written when the Token Pass granted $80 and the catalogue default
+ * matched, so the allowance was left implicit. Vercel raised the grant to $150
+ * on 2026-11-13, and a test that says "$16.00 of the pass is 20%" is asserting
+ * arithmetic, not the catalogue — leaving it implicit made it assert the
+ * default instead, and it broke the moment the default moved. Stating the pass
+ * size keeps each test's own claim intact and puts the default where it belongs:
+ * in the tests that are about the default.
+ */
+const SMALL_PASS = { slot1Allowance: 80 } as const;
+
 const keys = { gateway: 'vck_test', opencode: 'oc_s_test', codex: null };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 const credits = (balance: number, totalUsed: number) => json({ balance, total_used: totalUsed });
+
+/**
+ * `/v1/credits` as it actually answers now: a `token_pass` object beside the
+ * pool figures.
+ *
+ * The object is the only part of the response that describes the pass. Its
+ * absence is why every fixture above still exercises the pool fallback.
+ */
+const creditsWithPass = (args: {
+  balance: number;
+  totalUsed: number;
+  passRemaining: number;
+  resetsAt?: string | null;
+}) => json({
+  balance: args.balance,
+  total_used: args.totalUsed,
+  token_pass: {
+    remaining: String(args.passRemaining),
+    // The endpoint sends an ISO instant. A null here is the case where the field
+    // is absent, which must fall back to the configured renewal day.
+    ...(args.resetsAt === null ? {} : { resets_at: args.resetsAt ?? '2026-12-20T08:00:00.000Z' }),
+  },
+});
 
 const report = (days: { day: string; usd: number }[]) => json({
   results: days.map(entry => ({ day: entry.day, total_cost: entry.usd })),
@@ -88,7 +124,7 @@ describe('Vercel Token Pass', () => {
   it('reads the pass-only spend the report attributes to token-pass', async () => {
     const snapshot = await collector(router({
       report: () => report([{ day: '2026-10-20', usd: 80.02 }]),
-    })).measure(readSlots(slotValues()), keys);
+    })).measure(readSlots(slotValues(SMALL_PASS)), keys);
     const vercel = snapshot.slots[0]!;
     expect(vercel.status).toBe('ok');
     expect(vercel.allowanceUsd).toBe(80);
@@ -105,7 +141,7 @@ describe('Vercel Token Pass', () => {
     // the remaining 2.64 came from the free credit, leaving exactly the 2.36
     // balance the endpoint reports. Pass spend is min(total_used, $80).
     const snapshot = await collector(router({ credits: () => credits(2.36, 82.64) }))
-      .measure(readSlots(slotValues()), keys);
+      .measure(readSlots(slotValues(SMALL_PASS)), keys);
     const vercel = snapshot.slots[0]!;
     expect(vercel.spentUsd).toBeCloseTo(80, 5);
     expect(vercel.usedPercent).toBeCloseTo(100, 5);
@@ -142,7 +178,7 @@ describe('Vercel Token Pass', () => {
         { day: '2026-10-20', usd: 8 },
         { day: '2026-10-21', usd: 8 },
       ]),
-    })).measure(readSlots(slotValues()), keys);
+    })).measure(readSlots(slotValues(SMALL_PASS)), keys);
     const vercel = snapshot.slots[0]!;
     expect(vercel.daily.length).toBe(21);
     // The report is now the authority, so the last point equals the headline
@@ -156,7 +192,7 @@ describe('Vercel Token Pass', () => {
     const snapshot = await collector(router({
       // A report that overstates spend relative to the pass, as the real one does.
       report: () => report([{ day: '2026-10-20', usd: 90 }]),
-    })).measure(readSlots(slotValues()), keys);
+    })).measure(readSlots(slotValues(SMALL_PASS)), keys);
     const vercel = snapshot.slots[0]!;
     // $90 of an $80 pass is genuinely over, and the row must say so rather than
     // quietly clamping to 100.
@@ -171,7 +207,7 @@ describe('Vercel Token Pass', () => {
         { day: '2026-10-20', usd: 40 },
         { day: '2026-10-25', usd: 40 },
       ]),
-    })).measure(readSlots(slotValues()), keys);
+    })).measure(readSlots(slotValues(SMALL_PASS)), keys);
     const vercel = snapshot.slots[0]!;
     expect(vercel.lastSpendDay).toBe('2026-10-25');
     // A trailing rate across fifteen dead days would name a hit day for spend
@@ -221,6 +257,87 @@ describe('Vercel Token Pass', () => {
     expect(vercel.spentUsd).toBeCloseTo(95, 5);
     expect(vercel.usedPercent).toBeCloseTo(95 / 150 * 100, 5);
     expect(vercel.remainingUsd).toBeCloseTo(55, 5);
+  });
+
+  it('reads the pass balance rather than the pool lifetime total', async () => {
+    // The live bug, in the figure it produced. `/v1/credits` gained a
+    // `token_pass` object that this source did not read, so the row fell through
+    // to the pool's lifetime `total_used` ($218.19), clamped it to the $150
+    // allowance, and reported a pass with $29.23 left as 100% spent.
+    const snapshot = await collector(router({
+      credits: () => creditsWithPass({
+        balance: -0.22,
+        totalUsed: 218.19,
+        passRemaining: 29.23,
+      }),
+      // The report answers 402 while the gateway balance is negative, which is
+      // why the pool fallback was the only thing left running.
+      report: () => json({ error: { type: 'insufficient_funds' } }, 402),
+    })).measure(readSlots(slotValues({ slot1Allowance: 150 })), keys);
+    const vercel = snapshot.slots[0]!;
+    expect(vercel.status).toBe('ok');
+    expect(vercel.spentUsd).toBeCloseTo(120.77, 2);
+    expect(vercel.usedPercent).toBeCloseTo(120.77 / 150 * 100, 2);
+    expect(vercel.usedPercent).toBeCloseTo(80.51, 2);
+    expect(vercel.remainingUsd).toBeCloseTo(29.23, 2);
+    // The old code answered 100 here, which is the assertion that pins the fix.
+    expect(vercel.usedPercent).toBeLessThan(100);
+  });
+
+  it('takes the pass reset as the period boundary when the endpoint sends one', async () => {
+    // The configured renewal day is 20 by default, and the live reset agrees with
+    // it here — so the assertion is on the instants that disagree, where only
+    // the pass's own date gives the right window.
+    const snapshot = await collector(router({
+      credits: () => creditsWithPass({
+        balance: 0,
+        totalUsed: 100,
+        passRemaining: 50,
+        resetsAt: '2026-11-25T08:00:00.000Z',
+      }),
+    })).measure(readSlots(slotValues({ slot1Allowance: 150, slot1RenewalDay: 20 })), keys);
+    const vercel = snapshot.slots[0]!;
+    expect(vercel.renewal).toBe('2026-11-25');
+    expect(vercel.periodEnd).toBe('2026-11-09');
+  });
+
+  it('prefers the live pass to a lagging report without letting them disagree', async () => {
+    // The report lags, so it is the shape and not the total. Whatever total the
+    // pass supplies, the drawn line is rescaled onto it — so the last point
+    // equals the headline and the chart cannot contradict the row above it.
+    //
+    // No `resets_at` here on purpose: a pass-supplied reset moves the window
+    // start to a month before it, and these report days have to fall inside the
+    // window for the shape to exist at all.
+    const snapshot = await collector(router({
+      credits: () => creditsWithPass({
+        balance: 0, totalUsed: 100, passRemaining: 75, resetsAt: null,
+      }),
+      report: () => report([
+        { day: '2026-10-20', usd: 10 },
+        { day: '2026-10-21', usd: 10 },
+      ]),
+    })).measure(readSlots(slotValues({ slot1Allowance: 150 })), keys);
+    const vercel = snapshot.slots[0]!;
+    // $150 - $75 left is $75 spent, so half the pass is gone — not the $20 the
+    // report has caught up to.
+    expect(vercel.spentUsd).toBeCloseTo(75, 5);
+    expect(vercel.usedPercent).toBeCloseTo(50, 5);
+    expect(vercel.daily.at(-1)!.percent).toBeCloseTo(vercel.usedPercent!, 6);
+  });
+
+  it('clamps a topped-up pass at zero spend rather than reporting negative', async () => {
+    // A pass can hold more than the configured allowance — a top-up, or a
+    // settings figure left behind by a smaller pass. `allowance - remaining` goes
+    // negative, and "-$10.00 of $150.00 spent" is not a thing the row may print.
+    const snapshot = await collector(router({
+      credits: () => creditsWithPass({
+        balance: 40, totalUsed: 10, passRemaining: 160,
+      }),
+    })).measure(readSlots(slotValues({ slot1Allowance: 150 })), keys);
+    const vercel = snapshot.slots[0]!;
+    expect(vercel.spentUsd).toBe(0);
+    expect(vercel.usedPercent).toBe(0);
   });
 });
 
@@ -536,7 +653,7 @@ describe('a provider value that cannot be true', () => {
 
 describe('combined view', () => {
   it('counts subscriptions in trouble instead of averaging their percentages', async () => {
-    const snapshot = await collector(router({})).measure(readSlots(slotValues()), keys);
+    const snapshot = await collector(router({})).measure(readSlots(slotValues(SMALL_PASS)), keys);
     // Vercel is spent out at 100%, OpenCode is at 17% with no projection, so one
     // of the two needs attention. The old headline was a weighted mean — 90.78%
     // here — which reported a number whose weight for OpenCode was the $10
@@ -556,7 +673,7 @@ describe('combined view', () => {
         { day: '2026-11-08', usd: 45 },
         { day: '2026-11-09', usd: 5 },
       ]),
-    })).measure(readSlots(slotValues()), keys);
+    })).measure(readSlots(slotValues(SMALL_PASS)), keys);
     const vercel = snapshot.slots[0]!;
     expect(vercel.usedPercent).toBeCloseTo(62.5, 5);
     expect(vercel.hitDay).not.toBeNull();
@@ -633,7 +750,7 @@ describe('combined view', () => {
     // also must not be counted as "fine": it simply drops out of both counts,
     // and `readable` is what tells the reader it was not looked at.
     const snapshot = await collector(router({ usage: () => json({}, 500) }))
-      .measure(readSlots(slotValues()), keys);
+      .measure(readSlots(slotValues(SMALL_PASS)), keys);
     expect(snapshot.overall.readable).toBe(1);
     expect(snapshot.overall.attention).toBe(1);
     expect(snapshot.slots[1]!.status).toBe('unavailable');

@@ -62,13 +62,16 @@ export const KIND_META: Record<SubscriptionKind, KindMeta> = {
   'vercel-token-pass': {
     label: 'Vercel Token Pass',
     source: 'vercel-gateway',
-    // $80 of Token Pass credit per billing period, per Vercel's docs.
-    allowanceUsd: 80,
-    // The observed plan-change anchor is the 20th, not the 1st. Vercel
-    // publishes the real period only to an account token, which this plugin
-    // deliberately does not ask for, so the anchor is configuration.
+    // $150 of Token Pass credit per billing period, per Vercel's docs. Raised
+    // from $80 on 2026-11-13 at the same $30 a month, so a fresh install that
+    // kept the old figure divided this period's spend by a denominator 47% too
+    // small and reported the pass as further along than it was.
+    allowanceUsd: 150,
+    // A fallback only: `/v1/credits` returns `token_pass.resets_at` and the
+    // source prefers it. Where that object is absent the observed plan-change
+    // anchor is the 20th, not the 1st.
     renewalDay: 20,
-    measures: 'Live balance from the AI Gateway credits endpoint, against the $80 the pass grants.',
+    measures: 'The pass balance from the AI Gateway credits endpoint (token_pass), against the allowance the pass grants.',
   },
   'opencode-go': {
     label: 'OpenCode Go',
