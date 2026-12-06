@@ -20,6 +20,13 @@ between before a single number appeared. A kind is listed now only if picking it
 percentage with nothing entered. Anything else is not tracked, and the panel says so rather than
 prompting you to keep it up to date by hand.
 
+A **sidebar footer** adds the glance: one ring per readable subscription, filled
+with what is left, amber when that plan is over its limit or on course to be
+before it resets. It carries no other number — no dollars, no reset date, no
+verdict — because the panel is where things are read rather than glanced at. A
+subscription that could not be read is named beneath the rings rather than drawn
+as an empty one, since an empty ring means "spent".
+
 ## Why percent of allowance
 
 Providers do not agree on units. Vercel publishes dollars. OpenCode publishes percentages and no

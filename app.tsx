@@ -5,6 +5,7 @@ import type { rpcContract } from './server.js';
 import type { SlotSnapshot, Snapshot } from './collector.js';
 import { CombinedChart } from './components/CombinedChart.js';
 import { SlotRow } from './components/SlotRow.js';
+import { PaceFooter } from './components/PaceFooter.js';
 
 function useSnapshot() {
   const rpc = useRpc<typeof rpcContract>();
@@ -207,6 +208,9 @@ function PacePage() {
   );
 }
 
+// A namespaced declared icon rather than a BB icon name: an unknown name renders
+// as the surface's generic glyph with no error, so the plugin points at its own
+// mark in the manifest's `bb.branding.experimental_icons`.
 export const PACE_ICON = 'subscription-pace/pace';
 
 export default definePluginApp(app => {
@@ -216,6 +220,16 @@ export default definePluginApp(app => {
     icon: PACE_ICON,
     path: 'subscription-pace',
     component: PacePage,
+  });
+  // One ring per readable subscription, and no words. The panel is where the
+  // numbers that need reading live; this is the glance that says whether to open
+  // it at all, so it repeats none of them.
+  app.experimental_sidebarFooter.register({
+    id: 'subscription-pace',
+    label: 'Subscription Pace',
+    icon: PACE_ICON,
+    kind: 'disclosure',
+    component: PaceFooter,
   });
   // The host renders every declarative descriptor as one flat row, so per-slot
   // disclosure has to be ours. The two API keys stay declarative, above this

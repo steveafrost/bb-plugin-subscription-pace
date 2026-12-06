@@ -36,6 +36,18 @@ an unknown rate; the caption names those slots and why.
 Filter buttons switch between `All subscriptions` and one slot. Only readable slots get a
 button.
 
+## The sidebar footer
+
+BB's sidebar shows one ring per readable subscription, filled with the share that
+is **left**, plus that percentage — no reset date, no dollars, no verdict. Amber
+means over the limit or forecast to be before it resets; otherwise the ring keeps
+its chart colour. When asked how much is left without opening the panel, this is
+the answer: quote the percentage it shows, and open the panel for anything more.
+
+A subscription that could not be read is **named** under the rings ("No reading:
+…"), never drawn as an empty ring — an empty ring means spent. Untracked slots are
+omitted entirely; they are not broken subscriptions.
+
 ## The five slots
 
 Five slots, each naming its own kind. Nothing is fixed to a position: Vercel Token Pass can sit
