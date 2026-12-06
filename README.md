@@ -321,7 +321,7 @@ subscription's guess — confirm them before trusting the line.
 ## Development
 
 ```sh
-npm test          # 233 passing, two screenshot fixtures not in the repo
+npm test          # 235 passing, two screenshot fixtures not in the repo
 npx tsc --noEmit
 npm run build
 bb plugin install . --yes
