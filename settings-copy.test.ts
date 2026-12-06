@@ -13,9 +13,12 @@ import type { SlotValues } from './slots-store.js';
  * The page used to show all five fields for every slot. That is how a slot
  * tracking Vercel came to offer "Spend so far this period" — a box the collector
  * never reads for a live source — and why filling every field still produced no
- * number with nothing on screen to say which one mattered. These tests pin the
- * per-kind rules rather than the markup: the rule is what the reader depends on,
- * and it is decided on the server so the app cannot grow its own copy.
+ * number with nothing on screen to say which one mattered. The spend box and the
+ * plans that needed it are gone; these tests still pin the per-kind rules, and
+ * add the rule that replaced them: nothing in a slot is required, because every
+ * subscription left in the catalogue is read automatically.
+ *
+ * The rules are decided on the server so the app cannot grow its own copy.
  */
 
 afterEach(cleanup);
@@ -24,61 +27,82 @@ const specs = (values: Record<string, string | number>) =>
   slotFieldSpecs(values as unknown as SlotValues);
 
 /** One field's rule for one slot, by its bare name. */
-const ruleFor = (kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay' | 'ManualSpend') => {
+const ruleFor = (kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay') => {
   const spec = specs({ slot1Kind: kind }).find(entry => entry.key === `slot1${field}`);
   if (!spec) throw new Error(`no ${field} field for ${kind}`);
   return spec;
 };
 
-const VIEWS: { kind: string; field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay' | 'ManualSpend' }[] = [
+const VIEWS: { kind: string; field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay' }[] = [
   { kind: 'vercel-token-pass', field: 'Kind' },
   { kind: 'vercel-token-pass', field: 'Label' },
   { kind: 'vercel-token-pass', field: 'Allowance' },
   { kind: 'vercel-token-pass', field: 'RenewalDay' },
-  { kind: 'vercel-token-pass', field: 'ManualSpend' },
   { kind: 'opencode-go', field: 'Allowance' },
-  { kind: 'opencode-go', field: 'ManualSpend' },
   { kind: 'codex', field: 'Allowance' },
-  { kind: 'codex', field: 'ManualSpend' },
-  { kind: 'claude', field: 'Allowance' },
-  { kind: 'claude', field: 'ManualSpend' },
+  { kind: 'antigravity', field: 'Allowance' },
+  { kind: 'antigravity', field: 'Kind' },
   { kind: NO_KIND, field: 'Kind' },
   { kind: NO_KIND, field: 'Allowance' },
 ];
 
 describe('per-kind field rules', () => {
-  it('hides the spend box for every live source and requires it for a manual one', () => {
-    // The single concrete complaint: "Spend so far this period" beside a Vercel
-    // slot, which the collector discards. It has to be hidden for all three live
-    // sources, not just the one that was reported.
-    for (const kind of Object.keys(KIND_META).filter(isLive)) {
-      const spec = ruleFor(kind, 'ManualSpend');
-      expect(spec.applies, `${kind} should not offer a spend box`).toBe(false);
-      expect(spec.required).toBe(false);
-    }
-    for (const kind of Object.keys(KIND_META).filter(name => KIND_META[name as SubscriptionKind].source === 'manual')) {
-      const spec = ruleFor(kind, 'ManualSpend');
-      expect(spec.applies, `${kind} needs a spend box`).toBe(true);
-      expect(spec.required).toBe(true);
+  it('offers no spend box at all, because no kind accepts a typed figure', () => {
+    // The single concrete complaint was "Spend so far this period" beside a
+    // Vercel slot, which the collector discarded. Hiding it for the live sources
+    // was half the fix; the other half is that the plans which needed it are no
+    // longer offered, so the field itself is gone. A field that reappears would
+    // be a field nothing reads, which is exactly how the page became confusing.
+    for (const kind of [...Object.keys(KIND_META), NO_KIND]) {
+      const keys = specs({ slot1Kind: kind }).map(spec => spec.key);
+      expect(keys, kind).not.toContain('slot1ManualSpend');
     }
   });
 
-  it('requires an allowance only where the row cannot work one out', () => {
-    // A manual plan divides the figure you type by an allowance you type; there
-    // is no default to fall back on, so the field is required. A live source
-    // carries a catalogue figure (or, for OpenCode, deliberately none), so
-    // marking it required would teach the reader to ignore the mark.
-    expect(ruleFor('claude', 'Allowance')).toMatchObject({ applies: true, required: true });
-    for (const kind of isLiveKinds()) {
-      expect(ruleFor(kind, 'Allowance')).toMatchObject({ applies: true, required: false });
+  it('requires no figure anywhere, because every kind is read automatically', () => {
+    // An allowance used to be required for a hand-entered plan, where the figure
+    // *was* the measurement. Nothing is required now: every kind carries a
+    // catalogue default, and requiring a mark on a filled field teaches the
+    // reader to ignore the mark. Note this asserts `required`, not `applies` —
+    // some kinds have no allowance field at all, and that is the next test.
+    for (const kind of [...Object.keys(KIND_META), NO_KIND]) {
+      expect(ruleFor(kind, 'Allowance').required, kind).toBe(false);
+      expect(ruleFor(kind, 'RenewalDay').required, kind).toBe(false);
+      expect(ruleFor(kind, 'Label').required, kind).toBe(false);
     }
   });
 
-  it('keeps the picker as the one required control for a live kind', () => {
+  it('hides the allowance on a kind whose reading no figure can change', () => {
+    // The rule this page already lives by: a field appears only when its source
+    // reads it. Codex and Antigravity both publish a share of a plan the provider
+    // never prices, and both report `percentOfAllowance: false`, so a figure
+    // typed here cannot move the percentage, the dollars or the footer ring.
+    // Leaving it on screen was asking for a number with no effect — the same
+    // complaint that removed the spend box.
+    for (const kind of ['codex', 'antigravity']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(false);
+      expect(ruleFor(kind, 'Allowance').required, kind).toBe(false);
+      // The other fields are unaffected: a name and a fallback renewal day are
+      // still things this slot reads.
+      expect(ruleFor(kind, 'Label').applies, kind).toBe(true);
+      expect(ruleFor(kind, 'RenewalDay').applies, kind).toBe(true);
+    }
+  });
+
+  it('keeps the allowance where a figure does change the reading', () => {
+    // The other side of the same rule. Vercel's percentage and dollars divide by
+    // this figure, and OpenCode's is used when its monthly window drives the row,
+    // so both must keep the field.
+    for (const kind of ['vercel-token-pass', 'opencode-go']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(true);
+    }
+  });
+
+  it('keeps the picker as the one required control', () => {
     // "Kind" is the slot's on switch, so it is required for anything tracked —
     // the row cannot exist without a subscription named. For an untracked slot
     // it is not required: "Not tracked" is a finished answer, not an omission.
-    for (const kind of [...isLiveKinds(), 'claude']) {
+    for (const kind of Object.keys(KIND_META)) {
       expect(ruleFor(kind, 'Kind')).toMatchObject({ applies: true, required: true });
     }
     expect(ruleFor(NO_KIND, 'Kind')).toMatchObject({ applies: true, required: false });
@@ -106,20 +130,27 @@ describe('per-kind field rules', () => {
     // here". `/v1/credits` now returns `token_pass.resets_at`, and the source
     // prefers it, so that sentence sent the reader to correct a field the
     // collector had stopped reading.
-    for (const kind of ['vercel-token-pass', 'opencode-go', 'codex', 'claude']) {
+    for (const kind of Object.keys(KIND_META)) {
       const text = ruleFor(kind, 'RenewalDay').description;
       expect(text, kind).toMatch(/fallback/i);
       expect(text, kind).not.toMatch(/Vercel does not/);
     }
   });
 
-  it('calls the Codex allowance a scale rather than a measurement', () => {
-    // The provider reports a share of a plan and no price, so this figure is
-    // what the percentage is drawn against — never what a spend is derived from
-    // unless the user supplied it. The row enforces that; the field must not
-    // contradict it by promising dollars.
-    const text = ruleFor('codex', 'Allowance').description;
-    expect(text).toMatch(/scale, not a measurement/i);
+  it('never promises dollars on a plan that reports a share and no price', () => {
+    // The description used to say "a scale, not a measurement" and then invite
+    // the reader to type a price so the row could derive spend from it. On
+    // Antigravity that invitation was false: the source marks every window
+    // `percentOfAllowance: false`, so the row prints "no dollar limit set" and no
+    // figure here reaches it. The field is hidden for both share-only plans now,
+    // and its copy is asserted anyway so a future rule cannot resurrect the
+    // promise without saying so here.
+    for (const kind of ['codex', 'antigravity']) {
+      const spec = ruleFor(kind, 'Allowance');
+      expect(spec.applies, kind).toBe(false);
+      expect(spec.description, kind).toMatch(/share of/i);
+      expect(spec.description, kind).not.toMatch(/enter your plan's monthly price/i);
+    }
   });
 
   it('reads the Vercel allowance default from the catalogue rather than a literal', () => {
@@ -135,16 +166,18 @@ describe('per-kind field rules', () => {
     // The page reads `conditions` while the picker is unsaved. A kind missing
     // from that map would fall back to the stored kind's rule and keep showing a
     // field the new choice does not use — the same confusion, one save later.
-    const spec = ruleFor('vercel-token-pass', 'ManualSpend');
+    const spec = ruleFor('vercel-token-pass', 'Allowance');
     const options = ruleFor('vercel-token-pass', 'Kind').options ?? [];
     expect(options.length).toBeGreaterThan(1);
     for (const option of options) {
       const rule: FieldApplicability | undefined = spec.conditions[option.value];
       expect(rule, `no rule for ${option.value}`).toBeDefined();
-      expect(rule!.applies).toBe(KIND_META[option.value as SubscriptionKind]?.source === 'manual'
-        || option.value === 'none'
-          ? option.value !== 'none' && KIND_META[option.value as SubscriptionKind].source === 'manual'
-          : false);
+      // A rule exists for every option, which is what this test is about. What
+      // the rule *says* varies by source now: an untracked slot reads nothing,
+      // and the two share-only plans have no allowance this field could feed.
+      expect(rule!.applies, option.value).toBe(
+        option.value !== NO_KIND && option.value !== 'codex' && option.value !== 'antigravity',
+      );
     }
   });
 
@@ -160,10 +193,22 @@ describe('per-kind field rules', () => {
   it('agrees with the collector about which kind reads which source', () => {
     // The rules are keyed off `KIND_META[kind].source`, so this asserts the
     // mapping a reader would infer from the catalogue rather than restating the
-    // switch: a manual source is the only one with a spend box.
+    // switch: an allowance and a renewal day apply to every tracked kind, and
+    // there is no source left whose kind shows neither.
     for (const [kind, meta] of Object.entries(KIND_META)) {
-      const applies = ruleFor(kind, 'ManualSpend').applies;
-      expect(applies, kind).toBe(meta.source === 'manual');
+      // Every source here is one the collector dispatches to. A kind whose source
+      // is not in this list would advertise a measurement nothing performs.
+      expect(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage'], kind)
+        .toContain(meta.source);
+      expect(ruleFor(kind, 'RenewalDay').applies, kind).toBe(true);
+    }
+    // The allowance is the one field that is not universal now: it is shown
+    // exactly where a figure is read, which is the source-level rule above.
+    for (const kind of ['vercel-token-pass', 'opencode-go']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(true);
+    }
+    for (const kind of ['codex', 'antigravity']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(false);
     }
   });
 });
@@ -183,11 +228,18 @@ describe('the settings page renders the rules', () => {
         gatewayApiKey: { label: 'Vercel AI Gateway API key', isSet: Boolean(values.gatewaySet) },
         opencodeApiKey: { label: 'OpenCode API key', isSet: Boolean(values.opencodeSet) },
       },
+      prerequisites: {},
     };
   };
 
-  const mount = async (values: Record<string, string | number>) => {
-    const payload = section(values);
+  const mount = async (
+    values: Record<string, string | number>,
+    // Folded over the payload's empty prerequisite map, so a test can describe
+    // what a CLI-shaped kind is still missing without the fixture growing its
+    // own copy of the server's judgement.
+    prerequisites: Record<string, { kind: 'cli' | 'sign-in'; label: string; isSet: boolean; detail: string }[]> = {},
+  ) => {
+    const payload = { ...section(values), prerequisites };
     const view = renderSlot(
       { component: SlotSettingsSection },
       { id: 'slots' } as never,
@@ -204,28 +256,79 @@ describe('the settings page renders the rules', () => {
     return button;
   };
 
-  it('hides the spend box on a live slot and shows it on a manual one', async () => {
-    const { view } = await mount({ slot1Kind: 'vercel-token-pass', slot2Kind: 'claude' });
+  it('shows no spend box on any card, and says how each provider is read', async () => {
+    // The spend box is gone from every card, not just the live ones. What
+    // replaces it is the sentence the reader actually needed: where the number
+    // comes from and what, if anything, they must supply.
+    const { view } = await mount({ slot1Kind: 'vercel-token-pass', slot2Kind: 'opencode-go' });
     await expand(view, 'Vercel Token Pass');
-    // The Vercel card is open; the Claude card is still collapsed and is not in
-    // the document at all, which is why this asserts on the expanded card only.
     expect(view.queryByLabelText(/Spend so far this period/)).toBeNull();
     expect(view.getByLabelText(/Allowance per period/)).toBeTruthy();
-    await expand(view, 'Claude Pro / Max');
-    // Now two cards are open: the manual one offers the spend box, and the live
-    // one still does not — the rule follows each slot's own kind.
-    expect(view.getAllByLabelText(/Spend so far this period/).length).toBe(1);
+    expect(view.getByText(/Reads your AI Gateway balance\. Needs the AI Gateway key above\./)).toBeTruthy();
+    await expand(view, 'OpenCode Go');
+    expect(view.queryByLabelText(/Spend so far this period/)).toBeNull();
     expect(view.getAllByLabelText(/Allowance per period/).length).toBe(2);
+    expect(view.getByText(/Works with no key if OpenCode is signed in on this machine/)).toBeTruthy();
   });
 
-  it('marks the required fields and says what the slot needs', async () => {
-    const { view } = await mount({ slot1Kind: 'claude' });
-    await expand(view, 'Claude Pro / Max');
-    expect(view.getAllByText('(required)').length).toBeGreaterThanOrEqual(2);
-    expect(view.getByText(/Nothing can read this plan, so enter the spend yourself/)).toBeTruthy();
+  it('names an unmet prerequisite inside the card that would rely on it', async () => {
+    // Codex and Antigravity need something this plugin does not store — a CLI
+    // installed and signed in — so the credentials summary above the cards cannot
+    // speak for them. A row reading "Not configured" is otherwise the only
+    // signal, and it does not say whether to install something or sign in.
+    const { view } = await mount({ slot1Kind: 'antigravity' }, {
+      antigravity: [
+        { kind: 'cli', label: 'Antigravity CLI (agy)', isSet: true, detail: 'Install it from https://antigravity.google.' },
+        { kind: 'sign-in', label: 'Antigravity sign-in', isSet: false, detail: 'Run `agy` in a terminal to sign in, then refresh.' },
+      ],
+    });
+    await expand(view, 'Antigravity');
+    expect(view.getByText(/Not set: Antigravity sign-in/)).toBeTruthy();
+    // The installed CLI is not named: only what is outstanding is listed, and
+    // listing what is already there beside it makes the reader compare lines.
+    expect(view.queryByText(/Not set: Antigravity CLI/)).toBeNull();
   });
 
-  it('names the key a live slot needs and says when it is missing', async () => {
+  it('says nothing about prerequisites once they are all met', async () => {
+    const { view } = await mount({ slot1Kind: 'antigravity' }, {
+      antigravity: [
+        { kind: 'cli', label: 'Antigravity CLI (agy)', isSet: true, detail: 'Install it.' },
+        { kind: 'sign-in', label: 'Antigravity sign-in', isSet: true, detail: 'Sign in.' },
+      ],
+    });
+    await expand(view, 'Antigravity');
+    expect(view.queryByText(/Not set:/)).toBeNull();
+  });
+
+  it('says Antigravity needs nothing entered, only its CLI signed in', async () => {
+    const { view } = await mount({ slot1Kind: 'antigravity' });
+    await expand(view, 'Antigravity');
+    expect(view.getByText(/Reads the quota the Antigravity CLI reports/)).toBeTruthy();
+    expect(view.queryByLabelText(/Spend so far this period/)).toBeNull();
+  });
+
+  it('says Codex needs nothing entered here', async () => {
+    // The claim the setup copy is built on: Codex reads BB's own provider
+    // sign-in, so there is no key and no figure to supply in this plugin.
+    const { view } = await mount({ slot1Kind: 'codex' });
+    await expand(view, 'ChatGPT / Codex');
+    expect(view.getByText(/Nothing to enter — sign in on BB.s Providers page/)).toBeTruthy();
+    // Only the picker is marked, because it is the only field the row needs.
+    expect(view.queryAllByText('(required)').length).toBe(1);
+  });
+
+  it('marks the picker and nothing else as required', async () => {
+    // A tracked slot cannot exist without a subscription named, so the picker
+    // stays marked. No figure is: every source falls back to a catalogue
+    // default, and a mark on a field that is already filled is a mark the reader
+    // learns to ignore.
+    const { view } = await mount({ slot1Kind: 'vercel-token-pass' });
+    await expand(view, 'Vercel Token Pass');
+    expect(view.getAllByText('(required)').length).toBe(1);
+    expect(view.queryByText(/Required here:/)).toBeNull();
+  });
+
+  it('names the key a Vercel slot needs and says when it is missing', async () => {
     // The unconfigured-install case: one Vercel slot, no key pasted. The page
     // has to name the key, because the row it produces says only "Not
     // configured" — which does not say which of the two keys is outstanding.
@@ -236,10 +339,10 @@ describe('the settings page renders the rules', () => {
   });
 
   it('says nothing about keys when no tracked slot needs one', async () => {
-    // A manual plan needs no credential, and an untracked install needs none at
-    // all. The summary is absent rather than claiming "all keys set", which reads
-    // as a check the reader has to pass.
-    const { view } = await mount({ slot1Kind: 'claude' });
+    // Codex needs no credential of this plugin's, and an untracked install needs
+    // none at all. The summary is absent rather than claiming "all keys set",
+    // which reads as a check the reader has to pass.
+    const { view } = await mount({ slot1Kind: 'codex' });
     expect(view.queryByText(/still needed/)).toBeNull();
     expect(view.queryByText(/have the keys they need/)).toBeNull();
   });
@@ -262,10 +365,4 @@ describe('the settings page renders the rules', () => {
   });
 });
 
-function isLive(name: string): boolean {
-  return name !== 'manual' && KIND_META[name as SubscriptionKind].source !== 'manual';
-}
 
-function isLiveKinds(): SubscriptionKind[] {
-  return (Object.keys(KIND_META) as SubscriptionKind[]).filter(kind => KIND_META[kind].source !== 'manual');
-}

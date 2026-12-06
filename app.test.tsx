@@ -44,8 +44,6 @@ const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => 
   windows: [],
   lastSpendDay: day(3),
   staleSince: null,
-  carriedFrom: null,
-  carriedUnverified: false,
   hint: null,
   ...over,
 });
@@ -134,12 +132,14 @@ describe('Subscription Pace panel', () => {
   it('says which tracked subscriptions are not on the chart', async () => {
     // A tracked slot with no percentage is left out of the chart. Printing its
     // name stops it from silently vanishing, which reads as "nothing to see".
+    // The reason is now always a read failure — there is no longer a slot
+    // waiting for a figure — so the caption says which kind of failure it was.
     const codex = slot({
       index: 2,
       kind: 'codex',
       label: 'ChatGPT / Codex',
-      source: 'manual',
-      status: 'unentered',
+      source: 'codex-usage',
+      status: 'unauthenticated',
       allowanceUsd: 200,
       usedPercent: null,
       spentUsd: null,
@@ -147,7 +147,7 @@ describe('Subscription Pace panel', () => {
       daily: [],
     });
     const view = await renderPanel(snapshot([slot({ index: 0 }), codex]));
-    expect(await view.findByText(/Not on the chart: ChatGPT \/ Codex \(no figure entered yet\)/))
+    expect(await view.findByText(/Not on the chart: ChatGPT \/ Codex \(credential missing or rejected\)/))
       .toBeTruthy();
   });
 
@@ -359,6 +359,29 @@ describe('Subscription Pace panel', () => {
     expect(await view.findByText('Set up subscription tracking')).toBeTruthy();
   });
 
+  it('asks for at most one paste and says which providers need none', async () => {
+    // Setup is the thing this list exists to make cheap. Only Vercel Token Pass
+    // has a credential this plugin cannot find for itself — there is no local
+    // file or environment variable holding the gateway key — so it is the only
+    // step that asks for one. Codex reads BB's own sign-in and OpenCode reads
+    // the credential it already stores, and the copy has to say so: presenting
+    // both keys as needed is what made setup feel like work.
+    const view = await renderPanel(snapshot([
+      slot({ index: 0, status: 'unauthenticated', usedPercent: null }),
+    ]));
+    const steps = await view.findAllByRole('listitem');
+    // Four short steps, not five, and no step is a "check the figures" pass.
+    expect(steps.length).toBeLessThanOrEqual(4);
+    const text = steps.map(step => step.textContent ?? '').join(' | ');
+    expect(text).toMatch(/Vercel Token Pass: paste the AI Gateway key once/);
+    expect(text).toMatch(/only provider that needs anything pasted/);
+    expect(text).toMatch(/Codex: nothing to do here/);
+    expect(text).toMatch(/OpenCode Go: nothing to do if OpenCode is signed in/);
+    // The key that is not needed must not be presented as required anywhere.
+    expect(text).not.toMatch(/oc_s_ key is needed/);
+    expect(view.getByText(/Two of the three providers need no setup at all/)).toBeTruthy();
+  });
+
   it('says a single-point subscription has no history rather than drawing a line', async () => {
     const view = await renderPanel(snapshot([opencode]));
     // The caption carries the same fact the single dot does, and now also carries
@@ -372,45 +395,18 @@ describe('Subscription Pace panel', () => {
     ]));
     expect(await view.findByText(/newest entry in ai gateway balance is May 11/i)).toBeTruthy();
   });
-  it('asks for one number on a plan that publishes no usage', async () => {
-    // Codex has no readable spend, so the only honest prompt is the figure
-    // itself. A dash beside the name would read as "nothing spent".
+  it('never asks for a typed figure, because no kind accepts one', async () => {
+    // The removed path, asserted as an absence. "No figure yet" was a status for
+    // a plan whose usage nothing could read, and every such plan left the
+    // catalogue with it. A row that asked for a number again would mean a
+    // hand-entered source had come back.
     const view = await renderPanel(snapshot([
-      slot({ index: 3, kind: 'codex', label: 'ChatGPT / Codex', source: 'manual', status: 'unentered', usedPercent: null, spentUsd: null, remainingUsd: null, daily: [] }),
+      slot({ index: 3, kind: 'codex', label: 'ChatGPT / Codex', source: 'codex-usage', status: 'unavailable', usedPercent: null, spentUsd: null, remainingUsd: null, daily: [] }),
     ]));
-    expect(await view.findByText('No figure yet')).toBeTruthy();
-    expect(view.getByText(/what you have spent this period/)).toBeTruthy();
-  });
-  it('says a hand-entered figure is last period\'s number', async () => {
-    // The figure is measured — the number is real — but it is not this period's
-    // spend, so the row has to say which it is. It must still be marked as a
-    // warning rather than presented as a normal reading.
-    const view = await renderPanel(snapshot([
-      slot({ index: 3, kind: 'codex', label: 'ChatGPT / Codex', source: 'manual', carriedFrom: '2026-10-01' }),
-    ]));
-    expect(await view.findByText(/Unchanged since the period that began/)).toBeTruthy();
-    expect(view.getByText(/spend differs, update it in plugin settings/)).toBeTruthy();
-  });
-
-  it('asks rather than asserts when the carried period was inferred', async () => {
-    // A figure that was already in settings when the period started may or may not
-    // be this period's spend. The row cannot know, so it says where the number was
-    // recorded rather than claiming the user entered it then.
-    const view = await renderPanel(
-      snapshot([
-        slot({
-          index: 3,
-          kind: 'codex',
-          label: 'ChatGPT / Codex',
-          source: 'manual',
-          carriedFrom: '2026-10-01',
-          carriedUnverified: true,
-          hint: null,
-        }),
-      ]),
-    );
-    expect(await view.findByText(/Recorded against the period that began/)).toBeTruthy();
-    expect(view.queryByText(/^Unchanged since/)).toBeNull();
+    expect(await view.findByText('Unreadable')).toBeTruthy();
+    expect(view.queryByText('No figure yet')).toBeNull();
+    expect(view.queryByText(/what you have spent this period/)).toBeNull();
+    expect(view.queryByText(/Unchanged since the period that began/)).toBeNull();
   });
 
   it('says nothing about attention in a big number', async () => {
@@ -454,6 +450,26 @@ describe('Subscription Pace panel', () => {
     expect(scroller).not.toBeNull();
     expect(scroller!.className).toContain('min-h-0');
     expect(scroller!.className).toContain('flex-1');
+  });
+
+  it('names an Antigravity row by its CLI quota and says it has no history', async () => {
+    // The CLI publishes the quota and nothing about the past, so the row must not
+    // imply a provider-supplied curve. It also prints no dollars: Google states a
+    // share of a plan and never a price.
+    const view = await renderPanel(snapshot([
+      slot({
+        index: 4, kind: 'antigravity', label: 'Antigravity (Gemini)', source: 'antigravity-usage',
+        allowanceUsd: 20, usedPercent: 10, spentUsd: null, remainingUsd: null,
+        percentOfAllowance: false, periodWindow: 'Weekly limit',
+        windows: [{ key: 'Weekly limit', percent: 10, resetsAt: '2026-11-16T00:00:00.000Z' }],
+        resetsAt: '2026-11-16T00:00:00.000Z', renewal: '2026-11-16',
+        periodStart: '2026-11-10', periodEnd: day(9),
+        daily: [{ day: day(9), percent: 10 }],
+      }),
+    ]));
+    expect(await view.findByText('Antigravity CLI quota')).toBeTruthy();
+    expect(view.getByText(/no dollar limit set/)).toBeTruthy();
+    expect(view.getByText(/Quota only — no history from the CLI/)).toBeTruthy();
   });
 
   it('names the sampled series on the OpenCode row', async () => {

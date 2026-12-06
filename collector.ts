@@ -8,10 +8,10 @@ import {
 import type { Slot } from './config.js';
 import { readVercelSpend } from './sources/vercel-gateway.js';
 import { readOpencodeUsage } from './sources/opencode-usage.js';
-import { readManualSpend } from './sources/manual.js';
 import {
   readCodexUsage, CODEX_PROVIDER, type ProviderState, type ProviderUsage,
 } from './sources/codex-usage.js';
+import { readAntigravityUsage, type AntigravityUsage } from './sources/antigravity-usage.js';
 import type { Measure } from './sources/types.js';
 import {
   createSampleStore,
@@ -20,10 +20,16 @@ import {
   SAMPLE_KEEP_DAYS,
   type SampleStore,
 } from './sources/opencode-history.js';
-import type { StampStore } from './sources/manual-stamp.js';
 
-/** `unentered` is the only failure a hand-entered slot can have: no figure at all. */
-export type SlotStatus = 'ok' | 'disabled' | 'unauthenticated' | 'unavailable' | 'unentered';
+/**
+ * Every failure a slot can report.
+ *
+ * There is deliberately no `unentered`: that status meant "this slot has a
+ * figure the user has not typed yet", which is a state the plugin only had
+ * while it offered plans it could not read. Every source left can only answer
+ * or fail at answering.
+ */
+export type SlotStatus = 'ok' | 'disabled' | 'unauthenticated' | 'unavailable';
 
 /** A cumulative percentage on one day. */
 export type PercentPoint = { day: string; percent: number };
@@ -85,16 +91,6 @@ export type SlotSnapshot = {
    * being written to.
    */
   staleSince: string | null;
-  /**
-   * Manual slots: the period start the figure was carried over from. Null when
-   * the figure is this period's — either just entered or first seen here.
-   */
-  carriedFrom: string | null;
-  /**
-   * True when `carriedFrom` is the plugin's inference or an upgrade guess rather
-   * than the user's own statement, so the row can ask instead of assert.
-   */
-  carriedUnverified: boolean;
   /**
    * What the user can do about a failure, when the source knows.
    *
@@ -314,6 +310,14 @@ export type CollectorKeys = {
   codex: ProviderUsage | null;
   /** What BB knows about the Codex provider itself, for explaining a failure. */
   codexState?: ProviderState | null;
+  /**
+   * The Antigravity CLI's answer, or null when it was not asked.
+   *
+   * A CLI run rather than a request: it arrives already resolved because
+   * spawning a process is server-only work, and null means the caller could not
+   * run it at all — which the slot reports as unavailable rather than as zero.
+   */
+  antigravity?: AntigravityUsage | null;
 };
 
 export function createCollector(options: {
@@ -326,13 +330,6 @@ export function createCollector(options: {
    * one observation.
    */
   samples?: SampleStore;
-  /**
-   * When each hand-entered figure was last true. Absent means a manual slot has
-   * no stored date, so the figure is dated to the period start — the figure is
-   * still this period's number, and refusing it would blank a slot that has a
-   * real value.
-   */
-  stamps?: StampStore;
 } = {}) {
   const now = options.now ?? Date.now;
   let cached: Snapshot | null = null;
@@ -344,10 +341,17 @@ export function createCollector(options: {
     // The Codex answer is fingerprinted by status, never by content: it changes
     // with every request, and folding it into the key would defeat the cache
     // and re-ask the provider on every render.
-    keys: { gateway: keys.gateway, opencode: keys.opencode, codex: keys.codex?.status ?? null },
+    keys: {
+      gateway: keys.gateway,
+      opencode: keys.opencode,
+      codex: keys.codex?.status ?? null,
+      // Status only, for the same reason as Codex: the report changes with every
+      // run, and folding it in would defeat the cache and re-spawn the CLI.
+      antigravity: keys.antigravity?.status ?? null,
+    },
     slots: slots.map(slot => [
       slot.index, slot.kind, slot.enabled, slot.label, slot.allowanceUsd,
-      slot.renewalDay, slot.manualSpendUsd,
+      slot.renewalDay,
     ]),
   });
 
@@ -378,8 +382,6 @@ export function createCollector(options: {
       percentOfAllowance: true,
       lastSpendDay: null,
       staleSince: null,
-      carriedFrom: null,
-      carriedUnverified: false,
       hint,
     };
   }
@@ -392,18 +394,10 @@ export function createCollector(options: {
     if (!slot.enabled) return blank(slot, 'disabled');
 
     const provisional = periodAt(now(), slot.renewalDay);
-    // Read once: the stamp and the sampled series both need today's date, and two
-    // separate reads of a clock could disagree across a UTC midnight and date a
-    // figure to one day while plotting it against another.
+    // Read once: the sampled series needs today's date, and two separate reads
+    // of a clock could disagree across a UTC midnight and date a figure to one
+    // day while plotting it against another.
     const today = new Date(now()).toISOString().slice(0, 10);
-    // Only a manual slot has a figure to date. Reconciling for the others would
-    // pass `null` and delete a stamp the slot still owns — switching a slot from
-    // a hand-entered plan to OpenCode and back would lose the figure's date
-    // permanently, with the number still in settings and nothing to explain it.
-    const stamp = slot.source === 'manual' && options.stamps
-      ? options.stamps.reconcile(slot.index, slot.manualSpendUsd, today, provisional.start, now())
-      : null;
-    const carriedFrom = stamp?.carriedFrom ?? null;
     const result = slot.source === 'vercel-gateway'
       ? await readVercelSpend(
         {
@@ -424,24 +418,9 @@ export function createCollector(options: {
           options.fetch ?? fetch,
           controller.signal,
         )
-        : slot.source === 'codex-usage'
-          ? readCodexUsage(keys.codex ?? undefined, today, keys.codexState ?? null)
-          : readManualSpend({
-          spendUsd: slot.manualSpendUsd,
-          // The figure's date is not a setting any more: it is when the stored
-          // value last changed. Reconciling here — on every measure, not only
-          // on a settings write — keeps the date correct even if the plugin was
-          // not running when the figure was edited. The stamp is keyed by the
-          // period start, so re-entering the same number for a new period dates
-          // it to that period instead of keeping the finished period's day.
-          asOf: stamp?.day ?? null,
-          allowanceUsd: slot.allowanceUsd,
-          periodStart: provisional.start,
-          periodEnd: provisional.end,
-            carried: carriedFrom === null
-              ? null
-              : { period: carriedFrom, unverified: stamp?.unverified ?? false },
-          });
+        : slot.source === 'antigravity-usage'
+          ? readAntigravityUsage(keys.antigravity ?? undefined, today)
+          : readCodexUsage(keys.codex ?? undefined, today, keys.codexState ?? null);
 
     if (!result.ok) return blank(slot, result.reason, result.hint ?? null);
     const measure: Measure = result.measure;
@@ -495,17 +474,10 @@ export function createCollector(options: {
     // Token Pass reports nothing once the credit is gone, so a trailing rate
     // taken across those dead days is near zero and would name a hit day for
     // spend that is never coming. Report the quiet tail instead.
-    //
-    // A carried figure is the same problem one step further: it is one number
-    // from a finished period, not something observed accumulating from this
-    // period's start, so a rate drawn from it measures how long ago the user last
-    // typed, not how fast they are spending. It is still counted — the number is
-    // real — but nothing is projected from it.
     const lastActive = lastSpendDay(measure);
     const endedEarly = lastActive !== null && lastActive < today;
-    const carried = measure.carriedFrom !== null && measure.carriedFrom !== undefined;
 
-    const ratePercentPerDay = endedEarly || carried ? null : recentRate(daily);
+    const ratePercentPerDay = endedEarly ? null : recentRate(daily);
     const daysLeft = Math.max(0, daysBetween(today, window.renewal) - 1);
     const projectedPercent = ratePercentPerDay === null
       ? measure.usedPercent
@@ -552,9 +524,6 @@ export function createCollector(options: {
         && measure.lastActivity < window.start
         ? measure.lastActivity
         : null,
-      // Manual sources: the figure is last period's number, untouched.
-      carriedFrom: measure.carriedFrom ?? null,
-      carriedUnverified: measure.carriedUnverified ?? false,
       // A slot that measured successfully has nothing to explain.
       hint: null,
     };

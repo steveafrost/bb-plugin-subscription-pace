@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { createSlotStore, slotDefaults, validatePatch } from './slots-store.js';
-import { readSlot } from './config.js';
+import { NO_KIND, readSlot } from './config.js';
 
 /** In-memory stand-in for `bb.storage.kv`. */
 function kv(initial?: Record<string, unknown>) {
@@ -59,15 +59,24 @@ describe('slot store', () => {
     await expect(store.write({ slot3Kind: 'not-a-kind' })).rejects.toThrow(/slot3Kind/);
   });
 
-  it('accepts any catalogue kind in any slot', async () => {
+  it('accepts every catalogue kind in any slot', async () => {
     // Every position is free, so a kind is valid wherever it is written. This
     // used to throw for slots 1 and 2 with "unknown setting".
     const store = createSlotStore({ kv: kv() });
     for (let n = 1; n <= 5; n++) {
-      await expect(store.write({ [`slot${n}Kind`]: 'claude' })).resolves.toBeDefined();
+      await expect(store.write({ [`slot${n}Kind`]: 'codex' })).resolves.toBeDefined();
       await expect(store.write({ [`slot${n}Kind`]: 'opencode-go' })).resolves.toBeDefined();
       await expect(store.write({ [`slot${n}Kind`]: 'none' })).resolves.toBeDefined();
     }
+  });
+
+  it('rejects a write naming a kind the picker no longer offers', async () => {
+    // Strict on the way in, because a patch only ever comes from this plugin's
+    // own picker: a retired kind arriving here is a bug, and reporting it under
+    // the slot's own key is what puts the message beside the right control.
+    // Reading is the loose direction — see the stale-kind test below.
+    const store = createSlotStore({ kv: kv() });
+    await expect(store.write({ slot3Kind: 'claude' })).rejects.toThrow(/slot3Kind/);
   });
 
   it('adopts the kind an older build only implied, once', async () => {
@@ -166,18 +175,46 @@ describe('slot store', () => {
   it('keeps the store authoritative once it holds values', async () => {
     const db = hostDb([{ key: 'slot3Kind', value: '"codex"' }]);
     const store = createSlotStore({
-      kv: kv({ slotValues: { slot3Kind: 'claude' } }),
+      kv: kv({ slotValues: { slot3Kind: 'codex' } }),
       legacy: { hostDbPath: db.path, pluginId: 'subscription-pace', open: db.open },
     });
-    expect((await store.read()).slot3Kind).toBe('claude');
+    expect((await store.read()).slot3Kind).toBe('codex');
     // No read of the host table at all: only a store with nothing in it migrates.
     expect(db.closes).toEqual([]);
   });
 
+  it('keeps a stored kind this build cannot read, and reports the slot as untracked', async () => {
+    // Steve's machine, in the case that matters most. A slot was set up for
+    // Claude by a build that offered it, and that subscription is still being
+    // paid for. Two things have to be true at once:
+    //
+    // 1. the value survives the read, so the slot is not silently rewritten as
+    //    "never configured" and an older build could still recover the choice;
+    // 2. `readSlot` reports it as untracked and disabled, because attributing a
+    //    Claude bill to Vercel Token Pass would print a confident wrong number
+    //    under his own subscription's name.
+    const backing = kv({ slotValues: { slot2Kind: 'claude', slot2Allowance: 100 } });
+    const store = createSlotStore({ kv: backing });
+    const values = await store.read();
+    expect(values.slot2Kind).toBe('claude');
+    const slot = readSlot(values, 1);
+    expect(slot.enabled).toBe(false);
+    expect(slot.kind).toBe(NO_KIND);
+    expect(slot.label).toBe('Slot 2');
+    // Nothing was rewritten on read: a load must not destroy a stored choice
+    // merely because this build cannot serve it.
+    expect(backing.rows.get('slotValues')).toMatchObject({ slot2Kind: 'claude' });
+  });
+
   it('discards an inherited value that no longer validates', async () => {
+    // The numeric rules are still enforced on the way in from the host table: a
+    // zero allowance would read as "everything spent", and a key this build does
+    // not know has nothing to apply it to. A retired *kind* is the one value
+    // deliberately kept — see the test above — so this asserts the discard path
+    // without relying on it.
     const db = hostDb([
       { key: 'slot1Allowance', value: '0' },
-      { key: 'slot3Kind', value: '"retired-provider"' },
+      { key: 'slot3RenewalDay', value: '99' },
       { key: 'slot9Allowance', value: '5' },
     ]);
     const store = createSlotStore({
@@ -186,7 +223,28 @@ describe('slot store', () => {
     });
     const values = await store.read();
     expect(values.slot1Allowance).toBe(slotDefaults().slot1Allowance);
-    expect(values.slot3Kind).toBe('none');
+    expect(values.slot3RenewalDay).toBe(slotDefaults().slot3RenewalDay);
+    expect(values.slot9Allowance).toBeUndefined();
+  });
+
+  it('inherits a retired kind from the host table and reads the slot as untracked', async () => {
+    // The upgrade path into the same case: a descriptor-build row naming Claude
+    // is carried across verbatim, because the slot was configured and the figure
+    // beside it is the user's. It is not given a readable kind in its place.
+    const db = hostDb([
+      { key: 'slot3Kind', value: '"claude"' },
+      { key: 'slot3Allowance', value: '100' },
+    ]);
+    const store = createSlotStore({
+      kv: kv(),
+      legacy: { hostDbPath: db.path, pluginId: 'subscription-pace', open: db.open },
+    });
+    const values = await store.read();
+    expect(values.slot3Kind).toBe('claude');
+    expect(values.slot3Allowance).toBe(100);
+    const slot = readSlot(values, 2);
+    expect(slot.enabled).toBe(false);
+    expect(slot.kind).toBe(NO_KIND);
   });
 
   it('survives a host database that cannot be opened', async () => {
@@ -203,14 +261,16 @@ describe('slot store', () => {
   });
 
   it('never freezes a kind default onto a slot', async () => {
-    // Claude defaults to $100 and manual to $20. Persisting the manual default
-    // would report a Claude slot as a fifth spent on day one, so an untouched
-    // allowance must stay absent and resolve from the kind.
+    // Vercel Token Pass defaults to $150. Persisting that default would freeze
+    // it, so a slot that later switched subscription would carry the previous
+    // kind's figure — the defect that once made a Codex slot read as four-fifths
+    // spent on day one. An untouched allowance must stay absent and resolve from
+    // the kind.
     const backing = kv();
     const store = createSlotStore({ kv: backing });
-    await store.write({ slot3Kind: 'claude' });
+    await store.write({ slot3Kind: 'vercel-token-pass' });
     const values = await store.read();
-    expect(readSlot(values, 2).allowanceUsd).toBe(100);
+    expect(readSlot(values, 2).allowanceUsd).toBe(150);
     const stored = backing.rows.get('slotValues') as Record<string, unknown>;
     expect(stored.slot3Allowance).toBeUndefined();
   });
@@ -222,25 +282,25 @@ describe('slot store', () => {
     await store.write({ slot3Kind: 'codex' });
     const slot = readSlot(await store.read(), 2);
     expect(slot.source).toBe('codex-usage');
-    expect(slot.manualSpendUsd).toBeNull();
+    expect(slot.allowanceEntered).toBe(false);
   });
 
   it('recomputes the default when a slot changes subscription', async () => {
     const store = createSlotStore({ kv: kv() });
-    await store.write({ slot3Kind: 'claude' });
-    expect(readSlot(await store.read(), 2).allowanceUsd).toBe(100);
-    await store.write({ slot3Kind: 'cursor' });
+    await store.write({ slot3Kind: 'vercel-token-pass' });
+    expect(readSlot(await store.read(), 2).allowanceUsd).toBe(150);
+    await store.write({ slot3Kind: 'codex' });
     expect(readSlot(await store.read(), 2).allowanceUsd).toBe(20);
   });
 
   it('drops a field when it is set back to the default', async () => {
     const backing = kv();
     const store = createSlotStore({ kv: backing });
-    await store.write({ slot3Kind: 'claude', slot3Allowance: 150 });
+    await store.write({ slot3Kind: 'vercel-token-pass', slot3Allowance: 200 });
     await store.write({ slot3Allowance: null });
     const stored = backing.rows.get('slotValues') as Record<string, unknown>;
     expect(stored.slot3Allowance).toBeUndefined();
-    expect(readSlot(await store.read(), 2).allowanceUsd).toBe(100);
+    expect(readSlot(await store.read(), 2).allowanceUsd).toBe(150);
   });
 
   it('resets to defaults', async () => {

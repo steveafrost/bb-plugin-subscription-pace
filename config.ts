@@ -13,29 +13,43 @@
  * subscription, because which subscriptions someone pays for is exactly what
  * the plugin is meant to discover from them, not decide for them.
  *
- * Both live sources are read with credentials bb already calls with — the
- * Vercel AI Gateway key and the OpenCode key. Neither needs a second token, and
- * neither can be widened: the gateway key is a different credential class from
- * a Vercel account token and is refused by every platform billing path.
+ * Every kind here is read live, by one of three sources. Two of them use a
+ * credential bb already calls the provider with — the Vercel AI Gateway key and
+ * the OpenCode key — and neither can be widened: the gateway key is a different
+ * credential class from a Vercel account token and is refused by every platform
+ * billing path. Codex needs no credential of its own at all, because BB's own
+ * provider is already signed in.
+ *
+ * The catalogue used to also list plans nothing here can read — Claude,
+ * Copilot, Cursor, Gemini, the Anthropic and OpenAI APIs, and a blank "something
+ * else" — and every one of those was a figure the user had to type in each
+ * period. That is not tracking, and the setup it demanded is why starting the
+ * plugin was hard work. A kind may only be listed here if picking it produces a
+ * number without the user entering one.
  */
 
 /** Every kind a slot can be. */
 export const CATALOG = [
   'vercel-token-pass',
   'opencode-go',
-  'claude',
   'codex',
-  'copilot',
-  'cursor',
-  'gemini',
-  'anthropic-api',
-  'openai-api',
-  'manual',
+  'antigravity',
 ] as const;
 export type SubscriptionKind = (typeof CATALOG)[number];
 
-/** How a slot's spend is observed, which is the whole of its accuracy. */
-export type Source = 'vercel-gateway' | 'opencode-usage' | 'codex-usage' | 'manual';
+/**
+ * How a slot's spend is observed, which is the whole of its accuracy.
+ *
+ * There is deliberately no `manual` member. A hand-entered source was a fourth
+ * kind of answer that measured nothing: the row was only as current as the last
+ * time someone typed, and it made the plugin advertise subscriptions it could
+ * not see.
+ */
+export type Source =
+  | 'vercel-gateway'
+  | 'opencode-usage'
+  | 'codex-usage'
+  | 'antigravity-usage';
 
 export type KindMeta = {
   label: string;
@@ -98,13 +112,6 @@ export const KIND_META: Record<SubscriptionKind, KindMeta> = {
     renewalDay: 1,
     measures: 'The monthly percentage the usage endpoint reports, which is a share of a per-model dollar limit.',
   },
-  claude: {
-    label: 'Claude Pro / Max',
-    source: 'manual',
-    allowanceUsd: 100,
-    renewalDay: 1,
-    measures: 'A figure you enter, because Anthropic publishes no spend total for consumer plans.',
-  },
   codex: {
     label: 'ChatGPT / Codex',
     // Measured, not typed, and measured by the provider itself: BB's Codex
@@ -123,47 +130,22 @@ export const KIND_META: Record<SubscriptionKind, KindMeta> = {
     renewalDay: 1,
     measures: 'The share of your plan the provider reports as used, with its own reset date.',
   },
-  copilot: {
-    label: 'GitHub Copilot',
-    source: 'manual',
-    allowanceUsd: 10,
-    renewalDay: 1,
-    measures: 'A figure you enter; the Copilot quota endpoint returns an empty snapshot for this account.',
-  },
-  cursor: {
-    label: 'Cursor',
-    source: 'manual',
+  antigravity: {
+    label: 'Antigravity (Gemini)',
+    // Measured by the CLI's own `/usage` command, which asks Google for the
+    // account's quota and prints it. Nothing is derived here either: the CLI
+    // reports a remaining fraction per window, so the percentage is the
+    // provider's own number inverted, not a token count divided by a ceiling.
+    source: 'antigravity-usage',
+    // Google publishes a share of a plan whose price it never states. This is a
+    // nominal scale for the chart, never money: the row refuses to multiply a
+    // percentage by a figure the user did not enter, and this one is the
+    // plugin's own placeholder.
     allowanceUsd: 20,
+    // The CLI reports a reset instant for every window and it wins whenever it
+    // is present. The weekly window is the one that runs out at renewal.
     renewalDay: 1,
-    measures: 'A figure you enter. Cursor reports usage only behind an authenticated session cookie.',
-  },
-  gemini: {
-    label: 'Gemini',
-    source: 'manual',
-    allowanceUsd: 20,
-    renewalDay: 1,
-    measures: 'A figure you enter. Google publishes no machine-readable consumer usage total.',
-  },
-  'anthropic-api': {
-    label: 'Anthropic API',
-    source: 'manual',
-    allowanceUsd: 100,
-    renewalDay: 1,
-    measures: 'A figure you enter, or your console spend for the period.',
-  },
-  'openai-api': {
-    label: 'OpenAI API',
-    source: 'manual',
-    allowanceUsd: 100,
-    renewalDay: 1,
-    measures: 'A figure you enter, or your platform spend for the period.',
-  },
-  manual: {
-    label: 'Something else',
-    source: 'manual',
-    allowanceUsd: 20,
-    renewalDay: 1,
-    measures: 'A figure you enter for any subscription not in the list.',
+    measures: 'The remaining share the Antigravity CLI reports per window, and each window’s own reset.',
   },
 };
 
@@ -185,33 +167,52 @@ export const LEGACY_LOCKED_KIND: Record<number, SubscriptionKind> = {
   1: 'opencode-go',
 };
 
-/**
- * The candidate list for a slot, in display order.
- *
- * `none` leads because a slot starts untracked and "not tracked" belongs
- * where the other choices are, not as a second switch the reader has to find
- * and reconcile with the kind. Two controls that can disagree (enabled with no
- * kind, or a kind with tracking off) produce states the row then has to explain;
- * one choice cannot disagree with itself.
- */
-export const KIND_OPTIONS = ['none', ...CATALOG] as const;
-/** The option value meaning "this slot tracks nothing". */
-export const NO_KIND = 'none';
 export const isChosenKind = (value: unknown): value is SubscriptionKind =>
   typeof value === 'string' && value !== NO_KIND && isKind(value);
 
 /**
  * The kind a slot has when it names no subscription.
  *
- * `readSlot` uses this rather than picking a plausible subscription, so an
- * untracked slot never borrows another kind's name, allowance or figures.
+ * Spelled `none`, and not a member of `CATALOG`, so that an untracked slot's own
+ * data says what it is. `readSlot` uses this rather than picking a plausible
+ * subscription, so an untracked slot never borrows another kind's name,
+ * allowance or figures — and a stale kind from an earlier build resolves here
+ * too, rather than to whichever provider happened to be first in the catalogue.
  */
-export const UNTRACKED_KIND: SubscriptionKind = 'manual';
+export const NO_KIND = 'none';
+/** A slot's kind, or `none` when it tracks nothing. */
+export type SlotKind = SubscriptionKind | typeof NO_KIND;
+
+/**
+ * What an untracked slot holds for the fields it does not use.
+ *
+ * These reach the collector's cache fingerprint and the chart's scale (both read
+ * every slot, disabled or not) and the settings page's placeholders, so they
+ * cannot be undefined. They are deliberately not any subscription's figures: a
+ * borrowed $150 on an empty slot 4 would widen a chart for a plan that does not
+ * exist, and it is the kind of leak that reads as a real measurement once the
+ * slot is picked up again.
+ *
+ * The allowance is not zero either. Zero means "no dollar figure set" for
+ * OpenCode, and a placeholder of zero anywhere else reads as a limit of zero.
+ */
+export const UNTRACKED_META: KindMeta = {
+  label: 'Not tracked',
+  // No source reads an untracked slot. The union has no "none" member because
+  // every *tracked* slot must have one, so this names Vercel's and is never
+  // reached: the collector returns before measuring a disabled slot, and the
+  // row renders its state instead of a number. Every reader narrows on
+  // `enabled`/`chosen` first.
+  source: 'vercel-gateway',
+  allowanceUsd: 20,
+  renewalDay: 1,
+  measures: 'Nothing: this slot is not tracked.',
+};
 
 /** One slot, fully resolved. */
 export type Slot = {
   index: number;
-  kind: SubscriptionKind;
+  kind: SlotKind;
   enabled: boolean;
   label: string;
   /**
@@ -237,8 +238,6 @@ export type Slot = {
   allowanceEntered: boolean;
   renewalDay: number;
   source: Source;
-  /** Spend the user typed for this period. Dated by the stamp store. */
-  manualSpendUsd: number | null;
 };
 
 export const SLOT_COUNT = 5;
@@ -257,14 +256,21 @@ export function readSlot(values: Record<string, unknown>, index: number): Slot {
   // kind: a slot the user never opened must not start measuring something, and
   // naming it after a guess would advertise a subscription they never picked.
   // The picker's own default is `none`, so nothing is lost.
+  //
+  // A stored kind the catalogue no longer contains — `claude`, `cursor`, or any
+  // other hand-entered plan an earlier build offered — is untracked for the same
+  // reason and by the same branch. `isChosenKind` is a membership test, so a
+  // retired kind fails it exactly as an absent one does. That matters more than
+  // it looks: the alternative, falling back to a kind that *is* in the catalogue,
+  // would attribute a subscription the user still pays for to a provider this
+  // plugin can read, and show them a confident number for the wrong account.
   const chosen = isChosenKind(rawKind) ? rawKind : null;
-  const kind = chosen ?? UNTRACKED_KIND;
-  const meta = KIND_META[kind];
+  const kind: SlotKind = chosen ?? NO_KIND;
+  const meta = chosen === null ? UNTRACKED_META : KIND_META[chosen];
   const field = (name: string) => values[`slot${index + 1}${name}`];
 
   const allowance = field('Allowance');
   const renewal = field('RenewalDay');
-  const manualSpend = field('ManualSpend');
 
   return {
     index,
@@ -290,19 +296,16 @@ export function readSlot(values: Record<string, unknown>, index: number): Slot {
     allowanceEntered: typeof allowance === 'number' && Number.isFinite(allowance) && allowance > 0,
     allowanceUsd: typeof allowance === 'number' && Number.isFinite(allowance) && allowance > 0
       ? allowance
-      // An untracked slot takes the untracked kind's zero rather than another
-      // subscription's figure. It is not displayed — a disabled row renders its
-      // state, not a number — but the placeholder would otherwise reach the
-      // collector's cache fingerprint and the chart's scale, both of which read
-      // every slot, disabled or not.
+      // An untracked slot takes `UNTRACKED_META`'s placeholder rather than a
+      // figure the user entered in a different slot. It is not displayed — a
+      // disabled row renders its state, not a number — but it would otherwise
+      // reach the collector's cache fingerprint and the chart's scale, both of
+      // which read every slot, disabled or not.
       : meta.allowanceUsd,
     renewalDay: typeof renewal === 'number' && Number.isInteger(renewal) && renewal >= 1 && renewal <= 31
       ? renewal
       : meta.renewalDay,
     source: meta.source,
-    manualSpendUsd: typeof manualSpend === 'number' && Number.isFinite(manualSpend) && manualSpend >= 0
-      ? manualSpend
-      : null,
   };
 }
 

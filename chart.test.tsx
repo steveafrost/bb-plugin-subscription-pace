@@ -39,8 +39,6 @@ const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => 
   percentOfAllowance: true,
   lastSpendDay: '2026-11-09',
   staleSince: null,
-  carriedFrom: null,
-  carriedUnverified: false,
   hint: null,
   ...over,
 });

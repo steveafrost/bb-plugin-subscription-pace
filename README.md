@@ -3,11 +3,39 @@
 One panel for several AI subscription allowances: how much of each is used, whether it lasts
 to its reset, and which of them needs attention — one chart with a filter per subscription.
 
-Five slots, and any one of them can track any kind from the catalogue (Vercel Token Pass,
-OpenCode Go, Claude Pro/Max, ChatGPT/Codex, GitHub Copilot, Cursor, Gemini, the Anthropic and
-OpenAI APIs, or a plain figure you type in). No slot is fixed to a subscription: nothing here
-decides what you pay for, and a provider can be dropped from a slot by setting it back to
-`Not tracked`.
+Five slots, and any one of them can track any of the four subscriptions this plugin can
+actually read: **Vercel Token Pass**, **OpenCode Go**, **ChatGPT / Codex** and
+**Antigravity (Gemini)**. No slot is fixed to a subscription: nothing here decides what you pay
+for, and a provider can be dropped from a slot by setting it back to `Not tracked`.
+
+That is the whole catalogue, and the reason is a decision rather than a gap. An earlier build also
+offered Claude, Copilot, Cursor, Gemini, the Anthropic and OpenAI APIs, and a plain "something
+else" — and every one of them was a figure you had to look up and type in each period. That is not
+tracking: the row was only as current as the last time you remembered, and setting the plugin up
+meant knowing which of ten kinds you had before you saw a single number. A kind is listed now only
+if picking it produces a percentage with nothing entered. A subscription that is not listed is not
+tracked, and the plugin says so rather than asking you to keep it up to date by hand.
+
+## The sidebar footer
+
+A footer item in BB's sidebar shows one **ring per readable subscription** and the
+percentage of that allowance still left. The arc is the remaining share, so a full
+ring is an untouched allowance and an empty one is a spent one — the same
+convention as the Fireworks and Token Pass widgets this follows, and the reason it
+is not the other way round: filling with spend draws a rarely used subscription
+as an almost-empty circle, which at this size reads as a broken icon.
+
+Amber marks a subscription that is over its limit or on course to be before it
+resets — the same test the panel's header counts with — so the ring that goes
+amber and the number that says "needs attention" always agree. Each ring keeps its
+chart colour otherwise, so a subscription is the same colour in both places.
+
+Two things it deliberately does not do. It carries **no second fact per row**: no
+reset date, no dollars, no verdict. Those are the panel's, and adding them turns
+four glancing lines into a small table. And it **never draws a ring for a
+subscription it could not read** — an empty ring means "spent", which would be the
+one lie this widget could tell — so anything unreadable is named in a line beneath
+instead, and an untracked slot is left out entirely.
 
 ## The one axis: percent of allowance
 
@@ -41,11 +69,11 @@ rate over the last seven days to the figure the row calls "N% projected at renew
 same arithmetic as that row by construction — the chart reads `projectedPercent` rather than
 recomputing it — so the line and the number under it cannot disagree.
 
-It is drawn only where a rate exists. A single reading, a spend that stopped before today, and a
-figure carried over from a finished period all report `ratePercentPerDay = null`, and each of
-those would become a *horizontal* line if drawn flat, which asserts the allowance is being
-consumed at zero rather than that it cannot be projected. The caption names the subscriptions
-in that position and gives each one its own reason.
+It is drawn only where a rate exists. A single reading and a spend that stopped before today both
+report `ratePercentPerDay = null`, and each of those would become a *horizontal* line if drawn
+flat, which asserts the allowance is being consumed at zero rather than that it cannot be
+projected. The caption names the subscriptions in that position and gives each one its own
+reason.
 
 The y-axis stays pinned at 0–110% while this line is drawn, so an honest projection can leave
 the top: live data had the Token Pass trending to 234%. It is truncated where it crosses the
@@ -61,10 +89,10 @@ the top with an arrow saying so.
 | `vercel-gateway` | `GET ai-gateway.vercel.sh/v1/report?group_by=day&provider=token-pass` | per-day `total_cost`, for the shape of the curve |
 | `opencode-usage` | `GET opencode.ai/zen/go/v1/usage` | `usage.{rolling,weekly,monthly}.{percent, resetsAt}` |
 | `codex-usage` | `bb.sdk.system.usageLimits()` → BB's `provider-codex` | the plan's own `usedPercent` and reset, with no spend figure to report |
-| `manual` | — | a figure you type in; the plugin dates it to the day that period first saw it |
+| `antigravity-usage` | `agy -p /usage --output-format json` | each quota group's `remaining_fraction` and `reset_time`, for the Gemini plan and a Claude/GPT sibling |
 
-Both live sources use credentials bb already calls them with (the AI Gateway key and the
-OpenCode key); no extra token is needed.
+Both keys are ones bb already calls these services with (the AI Gateway key and the OpenCode
+key); no extra token is needed, and Codex and Antigravity need no key of this plugin's at all.
 
 Three consequences worth knowing:
 
@@ -100,6 +128,31 @@ Three consequences worth knowing:
 - **A provider's `resetsAt` beats the configured renewal day.** OpenCode's month resets on
   `2026-12-06T14:22Z` for this account, which no configured day-of-month could have guessed.
 
+## Setup
+
+One optional paste, then pick a subscription. Three of the four providers need no setup at all.
+
+1. **Vercel Token Pass — paste the `vck_...` AI Gateway key once**, in the plugin's settings. This
+   is the only provider that needs anything pasted. The key cannot be discovered: there is no
+   local file or environment variable this plugin can read it from, which is why it is asked for
+   rather than found.
+2. **Codex — nothing to do here.** It reads your plan's quota through BB's own Codex provider. If
+   you have not signed that in, do it on BB's **Settings → Providers** page; this plugin takes no
+   key for it.
+3. **OpenCode Go — nothing to do if OpenCode is signed in on this machine**, because the plugin
+   falls back to the credential OpenCode already stores in `~/.local/share/opencode/auth.json`.
+   Paste the OpenCode key only if that sign-in is missing.
+4. **Antigravity (Gemini) — nothing to do if the `agy` CLI is installed and signed in.** The plugin
+   runs `agy -p /usage --output-format json` and reads the quota it prints. It never installs the
+   CLI or drives a sign-in; `/usage` spends no tokens, and it refreshes the CLI's own state.
+5. **Pick a subscription in a slot.** The row shows a percentage and its reset date as soon as one
+   is picked. Nothing in the slot has to be filled in first, and setting it back to `Not tracked`
+   empties it again.
+
+A subscription that is not in that list is not tracked. That is the deliberate scope of this
+plugin: it measures what it can read, and it does not ask you to maintain a number by hand for
+anything else.
+
 ## The one slot measured by the provider itself
 
 ChatGPT / Codex reports a share of your plan and no price, so there is no spend figure to divide.
@@ -114,17 +167,19 @@ figure is nominal and exists only so the slot can be described in the same unit 
 the row never prints it as money, because none was measured. It shows "no dollar limit set"
 instead.
 
-**Setup, and it is not zero-config.** The slot reads BB's Codex provider, so that provider has to
-be enabled and signed in:
+**Setup is on BB's side, not in this plugin.** The slot reads BB's Codex provider, and that
+provider answers through BB's Providers page. Enable it and sign in there:
 
 ```
 bb plugin enable provider-codex
 ```
 
-Then sign in through BB's **Settings → Providers** page, which installs the Codex CLI and starts the
-sign-in for you. Without that setup the slot reads "Could not be read" rather than 0% — a plan with
-an unknown balance is not a plan with an empty one — and the row names which step is missing:
-CLI not installed, signed out, sign-in expired, or a CLI too old for BB to drive.
+Sign-in then happens on BB's **Settings → Providers** page, which installs the Codex CLI and
+starts the flow for you. Nothing has to be entered in this plugin — no OpenAI key, no figure —
+which is why Codex is one of the two providers here that need no setup at all. Without that
+sign-in the slot reads "Could not be read" rather than 0% — a plan with an unknown balance is not
+a plan with an empty one — and the row names which step is missing: CLI not installed, signed out,
+sign-in expired, or a CLI too old for BB to drive.
 
 The plugin never installs the CLI or drives a login itself. BB owns provider setup, and a spending
 widget should not be managing global packages behind it.
@@ -137,6 +192,52 @@ Two things this source cannot do:
 - **It reports windows, not a single period.** Codex publishes a five-hour limit and a weekly one.
   The slot reports the window whose reset is furthest out — the one that runs out at renewal —
   while the shorter window is still listed beside it.
+
+## The slot read by a CLI rather than an endpoint
+
+Antigravity's Gemini plan publishes no HTTP usage endpoint that a third party can call: the quota
+is behind the OAuth token the `agy` CLI holds in the system keyring. So this slot asks the CLI,
+with `agy -p /usage --output-format json`, and reads what it prints:
+
+```json
+{"status": "SUCCESS",
+ "command": {"name": "usage", "data": {"groups": [{
+   "name": "Gemini Models",
+   "buckets": [
+     {"name": "Weekly Limit Remaining", "window": "weekly",
+      "remaining_fraction": 0.963, "reset_time": "2026-12-13T01:37:01Z"},
+     {"name": "Five Hour Limit Remaining", "window": "5h",
+      "remaining_fraction": 0.862, "reset_time": "2026-12-06T06:37:01Z"}]}]}}}
+```
+
+Three things follow, and each one is a decision rather than a detail:
+
+- **The percentage is the provider's own.** `remaining_fraction` is what Google says is left, so
+  `usedPercent` is that inverted. Nothing is derived from a token count, and no ceiling is guessed.
+- **The weekly window is the headline.** As with Codex, the slot reports the window whose reset is
+  furthest out, because that is the one that runs out at renewal; the five-hour window resets
+  several times a day and would read as a spike. It is still listed beside the headline bar.
+- **No dollars, and no history.** Google publishes a share of a plan and never a price, so the row
+  says "no dollar limit set" rather than inventing a denominator. The CLI reports the current state
+  of each window and nothing else, so the chart draws a single marker.
+
+The report also carries a `Claude and GPT models` group. On an account that has never called those
+models its buckets read `remaining_fraction: 1` at a `1970-01-01` reset — a placeholder, not a
+quota — so a bucket with no usable reset is dropped rather than drawn as a permanent 0% window.
+That group is measured only if the CLI ever reports a real reset for it.
+
+Two operational notes, because the CLI is a process and not a request:
+
+- **One run a minute, shared.** The answer is cached for sixty seconds and shared by every
+  Antigravity slot, matching the collector's own cache window. A panel open and the hourly
+  background sample do not each spawn a process.
+- **The CLI's own log is redirected.** `agy` writes a log file per run under
+  `~/.gemini/antigravity-cli/log` — 91,000 files and 1.3 GB on the machine this was written on — so
+  the run passes `--log-file` into the temp directory instead of adding to that.
+
+A CLI that is missing, signed out, or too slow is reported as such: the row names installation or
+sign-in, and the slot reads "Not configured" rather than 0%, because a plan with an unknown balance
+is not a plan with an empty one.
 
 ## When spend stops
 
@@ -154,39 +255,48 @@ limit was reached rather than forecast.
 | --- | --- |
 | The header count | How many readable subscriptions are over their limit or on pace to be before they reset. |
 | `Resets Nov 20` | The provider's reset, when it publishes one, else the configured day. |
-| `A single dot` | That slot has one reading so far, so there is no trend to draw yet. |
+| `A single dot` | That slot has one reading so far, so there is no trend to draw yet. For Codex and Antigravity it is permanent, because neither provider publishes a history. |
 | Filter buttons | `All subscriptions` or one slot at a time; only readable slots get a button. |
 
-A status is never a dash. `Off` is not tracked, `No figure yet` needs a number, `Not configured`
-needs a credential, `Unreadable` failed this time — each says what would fix it, because "—"
-beside a subscription reads as "you spent nothing", which is the opposite of "this plugin cannot
-see your spend". A hand-entered figure is never withheld: one carried over from a finished period
-is still counted, with a note saying it has not changed since that period began, because a
-subscription that costs the same every month is the normal case and blanking it would hide real
-spend. Nothing is projected from a carried figure, though — its rate would measure how long ago
-you last typed the number, not how fast you are spending, so the row reports the figure without
-extrapolating a hit day from it.
+A status is never a dash. `Off` is not tracked, `Not configured` needs a credential, `Unreadable`
+failed this time — each says what would fix it, because "—" beside a subscription reads as "you
+spent nothing", which is the opposite of "this plugin cannot see your spend". There is no fourth
+status for a missing figure, because no kind accepts one any more: a subscription the plugin
+cannot read is not offered in the first place.
 
 ## Settings
 
-Two credentials, plus per-slot fields that change with the subscription you pick.
+Two credentials, plus per-slot fields that change with the subscription you pick. Setup is close
+to nothing: one optional paste, then pick a subscription.
 
 - **Which fields a slot shows depends on what it tracks.** The collector reads different figures
-  from each source, so the page shows only the ones that source uses. A live slot (Vercel,
-  OpenCode, Codex) has no "spend so far this period" box at all, because that figure is ignored
-  for it; a hand-entered plan has one and requires it. Each card says in a sentence where its
-  figure comes from and whether it needs a key.
-- **Required fields are marked.** The picker is required for any tracked slot, and a manual slot
-  also requires both the allowance and the spend — those two are the whole measurement. A live
-  source divides by its allowance too but carries a catalogue default, so nothing there is
-  marked: the row can produce a number without you touching it.
+  from each source, so the page shows only the ones that source uses. No slot has a "spend so far
+  this period" box any more — it existed for the hand-entered plans the catalogue no longer
+  offers, and on a live slot it changed nothing when filled. Each card says in one sentence where
+  its figure comes from and what, if anything, you must supply: Vercel reads the AI Gateway
+  balance and needs the key above; Codex reads your plan's quota through BB's own provider and
+  needs nothing entered; OpenCode reads its usage percentage and works with no key when OpenCode
+  is signed in on this machine; Antigravity reads the quota its CLI reports and needs only that
+  CLI signed in.
+- **The allowance is not offered on Codex or Antigravity.** Both report a share of a plan their
+  provider never prices, and both mark every window `percentOfAllowance: false`, so a figure typed
+  here cannot move the percentage, the dollars, or the footer ring. The same rule that removed the
+  spend box removes this field: a box whose value is unread is worse than no box. Vercel and
+  OpenCode keep it, because both genuinely divide by it.
+- **A kind that needs a CLI names it inside its own card.** The credentials summary above the cards
+  can only speak for keys this plugin stores. Codex and Antigravity need a CLI installed and
+  signed in, which is neither a key nor this plugin's to manage, so the card lists whichever of
+  those two steps is still outstanding — and nothing at all when both are done.
+- **Only the picker is required.** A tracked slot cannot exist without a subscription named, so
+  that control is marked. No figure is: every source falls back to a catalogue default, and a
+  mark on a field that is already filled teaches you to ignore the mark. Nothing here blocks the
+  row from reporting a percentage.
 - **The renewal day is a fallback everywhere.** Vercel's `/v1/credits` returns
   `token_pass.resets_at`, OpenCode and Codex publish their own instant, and any of those
   overrides the configured day. The field decides the period only when the provider returns no
   reset — so it is never marked as required, and correcting it will not change a row whose
   provider is answering.
-- **The display name is optional**, and defaults to the subscription's own label. That figure's
-  date is not a setting: the plugin stamps a hand-entered spend with the day it last changed.
+- **The display name is optional**, and defaults to the subscription's own label.
 - There is no on/off switch. Picking a subscription turns the slot on and `Not tracked` turns it
   off, so "tracked" and "chosen" cannot disagree — and removing a provider is one control, not
   two. An `Enabled` row left in the host database by an earlier build is ignored, because nothing
@@ -211,7 +321,7 @@ subscription's guess — confirm them before trusting the line.
 ## Development
 
 ```sh
-npm test          # 212 passing, two screenshot fixtures not in the repo
+npm test          # 233 passing, two screenshot fixtures not in the repo
 npx tsc --noEmit
 npm run build
 bb plugin install . --yes

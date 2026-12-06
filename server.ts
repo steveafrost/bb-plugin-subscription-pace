@@ -8,11 +8,11 @@ import { createCollector } from './collector.js';
 import {
   CODEX_PROVIDER, type ProviderState, type ProviderUsage,
 } from './sources/codex-usage.js';
+import { createAntigravityMonitor } from './sources/antigravity-usage.js';
 import { createSampleStore } from './sources/opencode-history.js';
-import { createStampStore } from './sources/manual-stamp.js';
 import { createSlotStore, kindChoices, type SlotValues } from './slots-store.js';
 import {
-  KIND_META, NO_KIND, SLOT_COUNT, isChosenKind, readSlots, type Source,
+  CATALOG, KIND_META, NO_KIND, SLOT_COUNT, UNTRACKED_META, isChosenKind, readSlots, type Source,
 } from './config.js';
 
 /** The subset of `providerStates()` this plugin reads, named so it stays checkable. */
@@ -24,8 +24,8 @@ const slotSchema = z.object({
   index: z.number().int().nonnegative(),
   kind: z.string(),
   label: z.string(),
-  source: z.enum(['vercel-gateway', 'opencode-usage', 'codex-usage', 'manual']),
-  status: z.enum(['ok', 'disabled', 'unauthenticated', 'unavailable', 'unentered']),
+  source: z.enum(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage']),
+  status: z.enum(['ok', 'disabled', 'unauthenticated', 'unavailable']),
   allowanceUsd: z.number().finite().nonnegative(),
   allowanceEntered: z.boolean(),
   periodWindow: z.string().nullable(),
@@ -50,8 +50,6 @@ const slotSchema = z.object({
   })),
   lastSpendDay: daySchema.nullable(),
   staleSince: daySchema.nullable(),
-  carriedFrom: daySchema.nullable(),
-  carriedUnverified: z.boolean(),
   // Declared or the RPC strips it: a hint the collector produces but the schema
   // omits would vanish between server and UI with no error anywhere.
   hint: z.string().nullable(),
@@ -123,6 +121,20 @@ export const rpcContract = defineRpcContract({
         gatewayApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
         opencodeApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
       }),
+      /**
+       * What each kind needs before it can report a number, keyed by kind.
+       *
+       * Beside `credentials` rather than inside it, because not every
+       * prerequisite is a key this plugin stores: Codex needs BB's provider
+       * signed in and Antigravity needs its CLI signed in, and neither is a
+       * secret the settings form could hold.
+       */
+      prerequisites: z.record(z.string(), z.array(z.object({
+        kind: z.enum(['cli', 'sign-in', 'credential']),
+        label: z.string(),
+        isSet: z.boolean(),
+        detail: z.string(),
+      }))),
     }).strict(),
   },
   saveSlotSettings: {
@@ -157,12 +169,18 @@ export type FieldApplicability = { applies: boolean; required: boolean };
  *
  * Each kind is judged by the source its metadata names rather than by a list of
  * kinds, so a new subscription that reuses an existing source needs nothing
- * added here. The three live sources are not judged alike in one respect only —
+ * added here. The three sources are not judged alike in one respect only —
  * Vercel's allowance is the denominator of its percentage and OpenCode's is a
  * figure the row can be scaled against — and that difference is written where
  * the description already has to explain it, not as a fourth rule.
+ *
+ * Nothing is marked `required` except the picker, because every remaining source
+ * reads a figure the plugin can already look up: an allowance here is a scale or
+ * a correction, never the measurement. The `ManualSpend` case is gone with the
+ * source it served — a spend box on a live slot was the one field that changed
+ * nothing when filled, because `readVercelSpend` and its siblings never read it.
  */
-function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay' | 'ManualSpend'): FieldApplicability {
+function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay'): FieldApplicability {
   const source = isChosenKind(kind) ? KIND_META[kind].source : null;
   switch (field) {
     case 'Kind':
@@ -175,19 +193,29 @@ function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'Re
       return { applies: source !== null, required: false };
     case 'Allowance':
       if (source === null) return { applies: false, required: false };
-      // Only a hand-entered plan needs this before it reports anything: a live
-      // source divides by it but carries a catalogue default, and requiring a
-      // field that is already filled would teach the reader to ignore the mark.
-      return { applies: true, required: source === 'manual' };
+      // Two sources are given a share of a plan the provider never prices, and
+      // both draw it against a catalogue figure that nothing can change. The
+      // field is hidden for them: a box whose value cannot move the percentage,
+      // the dollars or the ring is the same class of field as the spend box this
+      // page removed, and asking someone to fill it in is what made setup feel
+      // like work.
+      //
+      // Antigravity is the case that forced this. Its window is a share of a
+      // weekly limit Google does not price at all, and the source reports
+      // `percentOfAllowance: false`, so no figure here can reach a reading.
+      // Codex is the same shape for the same reason.
+      if (source === 'antigravity-usage' || source === 'codex-usage') {
+        return { applies: false, required: false };
+      }
+      // Never required now. It used to be required for a hand-entered plan, which
+      // is the only case where the figure *was* the measurement. Every source
+      // that still shows it reads it, and all of them carry a catalogue default,
+      // so requiring one would teach the reader to ignore the mark.
+      return { applies: true, required: false };
     case 'RenewalDay':
-      // Never required: every source falls back to the catalogue day, and for a
-      // live source the provider's own reset wins anyway.
+      // Never required: every source falls back to the catalogue day, and the
+      // provider's own reset wins anyway.
       return { applies: source !== null, required: false };
-    case 'ManualSpend':
-      // The field that made this page confusing. A live source ignores it
-      // outright (`readVercelSpend` and its siblings never see it), so showing
-      // it invited a figure that changed nothing on screen.
-      return { applies: source === 'manual', required: source === 'manual' };
   }
 }
 
@@ -201,11 +229,29 @@ function conditionsFor(field: Parameters<typeof applicability>[1]): Record<strin
 /**
  * Exported for the test that pins each kind's advertised default.
  *
- * Every slot carries the same five possible fields, but only the ones the chosen
+ * Every slot carries the same four possible fields, but only the ones the chosen
  * kind reads are shown: what the slot tracks, what to call it, and the figures
  * that source actually uses. Nothing here is fixed to a subscription, which is
  * what lets a provider be chosen and dropped freely.
  */
+/**
+ * What the plugin needs to know about each subscription before a slot can read it.
+ *
+ * This exists so a slot can say why it has no number *before* it is saved and
+ * measured. Every source here does its reading somewhere this plugin cannot
+ * see, and the commonest first-run failure is not a bug in the collector — it
+ * is a credential nobody has supplied yet. Reporting that as "not set" beside
+ * the card that needs it is cheaper than sending the reader to a row that says
+ * "Not configured".
+ */
+export type Prerequisite = {
+  kind: 'cli' | 'sign-in' | 'credential';
+  label: string;
+  isSet: boolean;
+  /** Where the reader fixes it, in one sentence. */
+  detail: string;
+};
+
 export function slotFieldSpecs(values: SlotValues) {
   const fields: {
     key: string; kind: 'boolean' | 'number' | 'select' | 'text';
@@ -225,7 +271,7 @@ export function slotFieldSpecs(values: SlotValues) {
     // advertised $20 for Vercel Token Pass while the collector used $80 — a user
     // trusting the field would have re-entered a figure the collector never
     // used, and nothing would have said so.
-    const allowanceMeta = KIND_META[(isChosenKind(chosen) ? chosen : 'manual') as keyof typeof KIND_META];
+    const allowanceMeta = isChosenKind(chosen) ? KIND_META[chosen] : UNTRACKED_META;
     const source: Source | null = isChosenKind(chosen) ? allowanceMeta.source : null;
     const add = (field: {
       key: string; kind: 'boolean' | 'number' | 'select' | 'text';
@@ -277,13 +323,18 @@ export function slotFieldSpecs(values: SlotValues) {
       // window is the one driving the row (`percentOfAllowance`), which is the
       // fallback when no weekly reading is available, so neither "always" nor
       // "never" is true.
-      description: source === 'codex-usage'
-        // A nominal scale: the provider reports a share of a plan it never
-        // prices, so a catalogue figure here is how the chart is drawn, not a
-        // measurement. Said plainly, because a default that looks like a real
-        // allowance is what the row's `≈` notation exists to avoid.
-        ? `A scale, not a measurement: this plan reports a share of itself and no price. `
-          + `Defaults to $${allowanceMeta.allowanceUsd}; enter your plan's monthly price if you want the row to derive spend from it.`
+      description: source === 'codex-usage' || source === 'antigravity-usage'
+        // Never shown for these two — `applicability` hides the field — and the
+        // text says why rather than inviting a figure. It used to end by asking
+        // for "your plan's monthly price if you want the row to derive spend from
+        // it", which was false for both: they report a share of a plan the
+        // provider never prices, the row marks every window
+        // `percentOfAllowance: false`, and no figure typed here reached either
+        // the percentage or the dollars. Kept as a sentence because a rule that
+        // started showing the field again would otherwise show it with a
+        // promise this plugin cannot keep.
+        ? 'Not used: this plan reports a share of itself and no price, so no dollar figure is '
+          + 'available and none is read. The row shows the share alone.'
         : source === 'opencode-usage'
           ? 'No default: this provider reports a percentage of a per-model limit, and does not say '
             + "which model. Enter that model's monthly limit to derive spend when the monthly window "
@@ -305,18 +356,11 @@ export function slotFieldSpecs(values: SlotValues) {
       // comes from here", which told the reader to fix a field the collector had
       // stopped reading — and left them no way to know the date was right.
       description: `Fallback only, default ${allowanceMeta.renewalDay}. `
-        + 'Every source that publishes its own reset — Vercel, OpenCode and Codex all do — overrides this. '
+        + 'Every source that publishes its own reset — all four do — overrides this. '
         + 'It decides the period only when the provider returns no reset.',
       value: typeof values[`slot${n}RenewalDay`] === 'number' ? values[`slot${n}RenewalDay`] as number : null,
       placeholder: allowanceMeta.renewalDay,
     }, 'RenewalDay');
-    add({
-      key: `slot${n}ManualSpend`, kind: 'number',
-      label: 'Spend so far this period (USD)',
-      description: 'One number per period, for a plan that publishes no readable usage. The plugin dates it the day you change it.',
-      value: typeof values[`slot${n}ManualSpend`] === 'number' ? values[`slot${n}ManualSpend`] as number : null,
-      placeholder: 'not entered',
-    }, 'ManualSpend');
   }
   return fields;
 }
@@ -471,19 +515,129 @@ export default function plugin(bb: BbPluginApi) {
   // The store lives in the plugin database rather than in memory because a
   // reload is routine and an in-memory series would restart from one point.
   const samples = createSampleStore(bb.storage.database() as never);
-  // Stamped once per observation, so a hand-entered figure carries the day it
-  // last changed instead of a second field the user has to keep in step.
-  const stamps = createStampStore(bb.storage.database() as never);
-  const collector = createCollector({ samples, stamps });
+  const collector = createCollector({ samples });
   bb.onDispose(() => collector.dispose());
+
+  // The Antigravity CLI takes about two seconds and rewrites its own state per
+  // run, so its answer is shared across every slot and reused for a minute.
+  const antigravity = createAntigravityMonitor();
+
+  /**
+   * What each kind needs before its row can show a number.
+   *
+   * Answered from things this side can see — BB's provider registry, a CLI's own
+   * report, and whether a stored secret is set at all — so the settings page can
+   * say "this is not installed" beside the card about to track it, rather than
+   * leaving the reader to discover it from a row that says "Not configured".
+   */
+  async function prerequisites(
+    credentials: { gatewayApiKey: { isSet: boolean }; opencodeApiKey: { isSet: boolean } },
+  ): Promise<Record<string, Prerequisite[]>> {
+    // Asked for every kind the catalogue can offer, not only the ones a slot
+    // tracks: the picker has to be able to say what Antigravity would need the
+    // moment someone selects it, which is before any slot stores that kind.
+    //
+    // Both answers are cached by their source — the provider registry by BB, the
+    // CLI report for a minute — so opening the page twice does not spawn twice.
+    const offers = (source: Source) => CATALOG.some(kind => KIND_META[kind].source === source);
+    const [codexState, antigravityUsage] = await Promise.all([
+      offers('codex-usage') ? codexProviderState(bb) : Promise.resolve(null),
+      offers('antigravity-usage') ? antigravity.read(false) : Promise.resolve(null),
+    ]);
+
+    const codexLogin = codexState?.loginCommand ?? 'codex';
+    // `null` means BB listed no provider for the id, which is what happens both
+    // when the provider is disabled and when its CLI is absent. That does not say
+    // which step is missing, so both are listed — the same honesty `setupHint`
+    // uses for the same state, and the alternative is telling someone to install
+    // a CLI they may already have.
+    const codexKnown: Prerequisite[] = codexState === null
+      ? [
+        {
+          kind: 'cli',
+          label: 'ChatGPT / Codex provider',
+          isSet: false,
+          detail: 'Enable BB\'s Codex provider on its Providers page, then install the CLI from '
+            + 'https://developers.openai.com/codex/cli.',
+        },
+        {
+          kind: 'sign-in',
+          label: 'Codex sign-in',
+          isSet: false,
+          detail: `Run \`${codexLogin}\` in a terminal to sign in, then reload this plugin.`,
+        },
+      ]
+      : [
+        {
+          kind: 'cli',
+          label: 'Codex CLI',
+          isSet: codexState.status !== 'not_installed',
+          detail: 'Install it from https://developers.openai.com/codex/cli.',
+        },
+        {
+          kind: 'sign-in',
+          label: 'Codex sign-in',
+          isSet: codexState.status === 'ready' || codexState.status === 'unknown',
+          detail: `Run \`${codexLogin}\` in a terminal, then reload this plugin.`,
+        },
+      ];
+
+    const antigravityEntries: Prerequisite[] = antigravityUsage === null
+      ? []
+      : [
+        {
+          kind: 'cli',
+          label: 'Antigravity CLI (agy)',
+          isSet: antigravityUsage.status !== 'not_installed',
+          detail: 'Install it from https://antigravity.google.',
+        },
+        {
+          kind: 'sign-in',
+          label: 'Antigravity sign-in',
+          isSet: antigravityUsage.status === 'ok',
+          detail: 'Run `agy` in a terminal to sign in, then refresh.',
+        },
+      ];
+
+    return {
+      'vercel-token-pass': [{
+        kind: 'credential',
+        label: 'Vercel AI Gateway API key',
+        isSet: credentials.gatewayApiKey.isSet,
+        detail: 'Paste the `vck_...` key in the key field above the slots.',
+      }],
+      'opencode-go': [{
+        kind: 'credential',
+        label: 'OpenCode API key',
+        // A machine signed in to OpenCode needs no key pasted here, and the
+        // fallback is discovered at read time. Saying "set" whenever the stored
+        // key is absent would be a guess, so the detail names the alternative.
+        isSet: credentials.opencodeApiKey.isSet,
+        detail: 'Works with no key when OpenCode is signed in on this machine. Otherwise paste '
+          + 'the `oc_s_...` key in the key field above the slots.',
+      }],
+      codex: codexKnown,
+      antigravity: antigravityEntries,
+    };
+  }
 
   async function snapshot(refresh: boolean) {
     const credentials = await credentialsHandle.get() as Record<string, unknown>;
     const asKey = (name: string) =>
       typeof credentials[name] === 'string' ? credentials[name] as string : '';
-    const codex = await codexUsage(bb);
+    const current = readSlots(await slots.read());
+    // Both answers are asked for in parallel: they are independent processes and
+    // requests, and doing them in sequence made the panel wait for one before
+    // starting the other. Neither is asked for unless a slot wants it — an
+    // install that tracks neither Codex nor Antigravity should spawn nothing.
+    const [codex, antigravityUsage] = await Promise.all([
+      current.some(slot => slot.source === 'codex-usage') ? codexUsage(bb) : Promise.resolve(null),
+      current.some(slot => slot.source === 'antigravity-usage')
+        ? antigravity.read(refresh)
+        : Promise.resolve(null),
+    ]);
     return collector.measure(
-      readSlots(await slots.read()),
+      current,
       {
         gateway: asKey('gatewayApiKey'),
         opencode: asKey('opencodeApiKey'),
@@ -497,6 +651,7 @@ export default function plugin(bb: BbPluginApi) {
         codexState: codex === null || codex.status !== 'ok'
           ? await codexProviderState(bb)
           : null,
+        antigravity: antigravityUsage,
       },
       refresh,
     );
@@ -545,6 +700,7 @@ export default function plugin(bb: BbPluginApi) {
           fields: byIndex.get(index) ?? [],
         })),
         credentials,
+        prerequisites: await prerequisites(credentials),
       };
     },
     saveSlotSettings: async ({ values }) => {
@@ -552,8 +708,11 @@ export default function plugin(bb: BbPluginApi) {
         await slots.write(values as SlotValues);
         // A fresh figure or a changed subscription must be measured again: the
         // collector caches per credential, and the old answer belongs to the
-        // settings that produced it.
+        // settings that produced it. The Antigravity answer is cached for the
+        // same minute and is forgotten too, because a slot may have just been
+        // switched onto it and would otherwise wait out that cache.
         collector.invalidate();
+        antigravity.invalidate();
         return { ok: true, error: null };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };

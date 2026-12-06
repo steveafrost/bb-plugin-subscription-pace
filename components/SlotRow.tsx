@@ -24,25 +24,24 @@ const STATUS_COPY: Record<SlotSnapshot['status'], { label: string; detail: strin
     label: 'Unreadable',
     detail: 'The spend could not be read this time. Refresh; if it persists the source may be missing or moved.',
   },
-  unentered: {
-    label: 'No figure yet',
-    detail: 'This plan publishes no usage this plugin can read, so it needs one number: what you have spent this period. Enter it in plugin settings.',
-  },
 };
 
 const SOURCE_COPY: Record<SlotSnapshot['source'], string> = {
   'vercel-gateway': 'AI Gateway balance',
   'opencode-usage': 'OpenCode usage endpoint',
   'codex-usage': "BB's Codex provider",
-  manual: 'Figure you entered',
+  'antigravity-usage': 'Antigravity CLI quota',
 };
 
 /**
- * OpenCode publishes a live percentage and nothing else, so its line is built
- * from this plugin's own once-a-day observations. Saying so in the row keeps a
- * reader from assuming the provider supplied a history it does not have.
+ * Sources that publish a live percentage and no history.
+ *
+ * OpenCode's line is built from this plugin's own once-a-day observations and
+ * Antigravity's is a single marker. Saying so in the row keeps a reader from
+ * assuming the provider supplied a history it does not have.
  */
 function seriesNote(slot: SlotSnapshot): string | null {
+  if (slot.source === 'antigravity-usage') return 'Quota only — no history from the CLI';
   if (slot.source !== 'opencode-usage') return null;
   const sampled = slot.daily.filter(point => point.percent > 0).length;
   if (sampled < 2) return 'No trend yet — sampled once a day';
@@ -92,11 +91,7 @@ export function SlotRow({ slot }: { slot: SlotSnapshot }) {
   // A stale source is not a warning about spend; it is a warning about the
   // number, so it outranks the pace verdict in the row.
   const stale = slot.staleSince !== null;
-  // A carried figure is last period's number still sitting in settings. It is
-  // measured — the value is real — but it is not this period's spend, so the
-  // row has to say which it is instead of presenting one as the other.
-  const carried = slot.carriedFrom !== null;
-  const warn = slot.status === 'ok' && (stale || carried || copy.over || slot.hitDay !== null);
+  const warn = slot.status === 'ok' && (stale || copy.over || slot.hitDay !== null);
 
   return (
     <div className="rounded-lg border border-border px-4 py-3">
@@ -161,16 +156,6 @@ export function SlotRow({ slot }: { slot: SlotSnapshot }) {
               {copy.verdict ?? copy.renewal}
             </span>
           </div>
-          {carried ? (
-            <p className="mt-1 text-[11px] text-[var(--warning-text)]">
-              {slot.carriedUnverified
-                ? `Recorded against the period that began ${shortDate(slot.carriedFrom!)}. `
-                  + 'This number was already in settings when that period started, so it '
-                  + "may be last period's. Update it in plugin settings if this period's differs."
-                : `Unchanged since the period that began ${shortDate(slot.carriedFrom!)}. `
-                  + "If this period's spend differs, update it in plugin settings."}
-            </p>
-          ) : null}
           {stale ? (
             <p className="mt-1 text-[11px] text-[var(--warning-text)]">
               No spend recorded this period. The newest entry in{' '}
@@ -178,7 +163,7 @@ export function SlotRow({ slot }: { slot: SlotSnapshot }) {
               row may simply be out of date rather than untouched.
             </p>
           ) : null}
-          {!stale && !carried && endsQuietly(slot) ? (
+          {!stale && endsQuietly(slot) ? (
             <p className="mt-1 text-[11px] text-[var(--warning-text)]">
               No spend since {shortDate(slot.lastSpendDay!)}. Nothing is projected past that day:
               a flat tail here means the allowance ran out, not that usage slowed down.
@@ -210,7 +195,7 @@ export function SlotRow({ slot }: { slot: SlotSnapshot }) {
               ))}
             </div>
           ) : null}
-          {!stale && !carried && !endsQuietly(slot) && slot.hitDay === null && slot.status === 'ok' ? (
+          {!stale && !endsQuietly(slot) && slot.hitDay === null && slot.status === 'ok' ? (
             <p className="mt-1 text-[11px] text-muted-foreground">
               {shortDate(slot.periodStart)}–{shortDate(slot.periodEnd)} measured ·{' '}
               {slot.ratePercentPerDay === null

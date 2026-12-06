@@ -79,18 +79,6 @@ export type Measure = {
    * a per-model limit this plugin cannot read.
    */
   samples?: { day: string; percent: number }[];
-  /**
-   * Set when a hand-entered figure is last period's number carried into this
-   * one, holding that period's start. The value cannot distinguish it from a
-   * figure the user re-entered, so it is reported rather than guessed at.
-   */
-  carriedFrom?: string | null;
-  /**
-   * True when `carriedFrom` is the plugin's inference rather than the user's own
-   * statement. The figure is still measured; what is in doubt is whether it is
-   * this period's number.
-   */
-  carriedUnverified?: boolean;
 };
 
 export type SourceResult =
@@ -101,14 +89,13 @@ export type SourceResult =
    * an endpoint that moved — is `unavailable`, because a widget that says "your
    * key is wrong" when the network blipped sends the user to fix nothing.
    *
-   * `unentered` exists only for hand-entered figures, and means the slot has no
-   * number at all. A figure carried over from a finished period is *measured*
-   * and marked with `Measure.carriedFrom` instead: refusing to plot it would
-   * leave the row blank for a subscription that costs the same every month.
+   * There is no `unentered`. That reason existed only for a hand-entered figure,
+   * meaning the slot had no number at all, and the plugin no longer accepts a
+   * number it did not measure.
    */
   | {
     ok: false;
-    reason: 'unauthenticated' | 'unavailable' | 'unentered';
+    reason: 'unauthenticated' | 'unavailable';
     /**
      * What the user can do about it, when the source knows.
      *
