@@ -278,6 +278,11 @@ to nothing: one optional paste, then pick a subscription.
   needs nothing entered; OpenCode reads its usage percentage and works with no key when OpenCode
   is signed in on this machine; Antigravity reads the quota its CLI reports and needs only that
   CLI signed in.
+- **The allowance is not offered on Codex or Antigravity.** Both report a share of a plan their
+  provider never prices, and both mark every window `percentOfAllowance: false`, so a figure typed
+  here cannot move the percentage, the dollars, or the footer ring. The same rule that removed the
+  spend box removes this field: a box whose value is unread is worse than no box. Vercel and
+  OpenCode keep it, because both genuinely divide by it.
 - **A kind that needs a CLI names it inside its own card.** The credentials summary above the cards
   can only speak for keys this plugin stores. Codex and Antigravity need a CLI installed and
   signed in, which is neither a key nor this plugin's to manage, so the card lists whichever of

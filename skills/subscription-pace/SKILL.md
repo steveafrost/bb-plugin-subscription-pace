@@ -101,7 +101,9 @@ nothing at all**, so do not present both keys as required.
    a fallback that a provider's own reset overrides. The picker is the only field marked
    required, because a tracked slot cannot exist without a subscription named.
    Allowance defaults: $150 for Token Pass, none for OpenCode Go, $20 nominal for Codex and
-   Antigravity.
+   Antigravity — and note the field is **hidden** on those last two, because neither provider
+   prices its plan, so a figure there cannot change any reading. Do not tell a user to enter a
+   Codex or Antigravity allowance; there is no control for it.
    **OpenCode Go has no default** because its percentage is of a per-model limit the endpoint
    does not name, and the weekly window that drives the headline is measured against a different
    cap than the monthly one, so entering a monthly limit produces no dollar estimate — the row

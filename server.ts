@@ -193,10 +193,24 @@ function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'Re
       return { applies: source !== null, required: false };
     case 'Allowance':
       if (source === null) return { applies: false, required: false };
+      // Two sources are given a share of a plan the provider never prices, and
+      // both draw it against a catalogue figure that nothing can change. The
+      // field is hidden for them: a box whose value cannot move the percentage,
+      // the dollars or the ring is the same class of field as the spend box this
+      // page removed, and asking someone to fill it in is what made setup feel
+      // like work.
+      //
+      // Antigravity is the case that forced this. Its window is a share of a
+      // weekly limit Google does not price at all, and the source reports
+      // `percentOfAllowance: false`, so no figure here can reach a reading.
+      // Codex is the same shape for the same reason.
+      if (source === 'antigravity-usage' || source === 'codex-usage') {
+        return { applies: false, required: false };
+      }
       // Never required now. It used to be required for a hand-entered plan, which
-      // is the only case where the figure *was* the measurement. Every remaining
-      // source divides by it but carries a catalogue default, and requiring a
-      // field that is already filled teaches the reader to ignore the mark.
+      // is the only case where the figure *was* the measurement. Every source
+      // that still shows it reads it, and all of them carry a catalogue default,
+      // so requiring one would teach the reader to ignore the mark.
       return { applies: true, required: false };
     case 'RenewalDay':
       // Never required: every source falls back to the catalogue day, and the
@@ -310,12 +324,17 @@ export function slotFieldSpecs(values: SlotValues) {
       // fallback when no weekly reading is available, so neither "always" nor
       // "never" is true.
       description: source === 'codex-usage' || source === 'antigravity-usage'
-        // A nominal scale: the provider reports a share of a plan it never
-        // prices, so a catalogue figure here is how the chart is drawn, not a
-        // measurement. Said plainly, because a default that looks like a real
-        // allowance is what the row's `≈` notation exists to avoid.
-        ? `A scale, not a measurement: this plan reports a share of itself and no price. `
-          + `Defaults to $${allowanceMeta.allowanceUsd}; enter your plan's monthly price if you want the row to derive spend from it.`
+        // Never shown for these two — `applicability` hides the field — and the
+        // text says why rather than inviting a figure. It used to end by asking
+        // for "your plan's monthly price if you want the row to derive spend from
+        // it", which was false for both: they report a share of a plan the
+        // provider never prices, the row marks every window
+        // `percentOfAllowance: false`, and no figure typed here reached either
+        // the percentage or the dollars. Kept as a sentence because a rule that
+        // started showing the field again would otherwise show it with a
+        // promise this plugin cannot keep.
+        ? 'Not used: this plan reports a share of itself and no price, so no dollar figure is '
+          + 'available and none is read. The row shows the share alone.'
         : source === 'opencode-usage'
           ? 'No default: this provider reports a percentage of a per-model limit, and does not say '
             + "which model. Enter that model's monthly limit to derive spend when the monthly window "

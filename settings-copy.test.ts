@@ -40,6 +40,8 @@ const VIEWS: { kind: string; field: 'Kind' | 'Label' | 'Allowance' | 'RenewalDay
   { kind: 'vercel-token-pass', field: 'RenewalDay' },
   { kind: 'opencode-go', field: 'Allowance' },
   { kind: 'codex', field: 'Allowance' },
+  { kind: 'antigravity', field: 'Allowance' },
+  { kind: 'antigravity', field: 'Kind' },
   { kind: NO_KIND, field: 'Kind' },
   { kind: NO_KIND, field: 'Allowance' },
 ];
@@ -59,13 +61,40 @@ describe('per-kind field rules', () => {
 
   it('requires no figure anywhere, because every kind is read automatically', () => {
     // An allowance used to be required for a hand-entered plan, where the figure
-    // *was* the measurement. Every remaining source divides by a catalogue
-    // default, so marking one required would teach the reader to ignore the mark
-    // — and imply the row is blocked until they type, which it is not.
-    for (const kind of Object.keys(KIND_META)) {
-      expect(ruleFor(kind, 'Allowance'), kind).toMatchObject({ applies: true, required: false });
-      expect(ruleFor(kind, 'RenewalDay'), kind).toMatchObject({ applies: true, required: false });
-      expect(ruleFor(kind, 'Label'), kind).toMatchObject({ applies: true, required: false });
+    // *was* the measurement. Nothing is required now: every kind carries a
+    // catalogue default, and requiring a mark on a filled field teaches the
+    // reader to ignore the mark. Note this asserts `required`, not `applies` —
+    // some kinds have no allowance field at all, and that is the next test.
+    for (const kind of [...Object.keys(KIND_META), NO_KIND]) {
+      expect(ruleFor(kind, 'Allowance').required, kind).toBe(false);
+      expect(ruleFor(kind, 'RenewalDay').required, kind).toBe(false);
+      expect(ruleFor(kind, 'Label').required, kind).toBe(false);
+    }
+  });
+
+  it('hides the allowance on a kind whose reading no figure can change', () => {
+    // The rule this page already lives by: a field appears only when its source
+    // reads it. Codex and Antigravity both publish a share of a plan the provider
+    // never prices, and both report `percentOfAllowance: false`, so a figure
+    // typed here cannot move the percentage, the dollars or the footer ring.
+    // Leaving it on screen was asking for a number with no effect — the same
+    // complaint that removed the spend box.
+    for (const kind of ['codex', 'antigravity']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(false);
+      expect(ruleFor(kind, 'Allowance').required, kind).toBe(false);
+      // The other fields are unaffected: a name and a fallback renewal day are
+      // still things this slot reads.
+      expect(ruleFor(kind, 'Label').applies, kind).toBe(true);
+      expect(ruleFor(kind, 'RenewalDay').applies, kind).toBe(true);
+    }
+  });
+
+  it('keeps the allowance where a figure does change the reading', () => {
+    // The other side of the same rule. Vercel's percentage and dollars divide by
+    // this figure, and OpenCode's is used when its monthly window drives the row,
+    // so both must keep the field.
+    for (const kind of ['vercel-token-pass', 'opencode-go']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(true);
     }
   });
 
@@ -108,13 +137,20 @@ describe('per-kind field rules', () => {
     }
   });
 
-  it('calls the Codex allowance a scale rather than a measurement', () => {
-    // The provider reports a share of a plan and no price, so this figure is
-    // what the percentage is drawn against — never what a spend is derived from
-    // unless the user supplied it. The row enforces that; the field must not
-    // contradict it by promising dollars.
-    const text = ruleFor('codex', 'Allowance').description;
-    expect(text).toMatch(/scale, not a measurement/i);
+  it('never promises dollars on a plan that reports a share and no price', () => {
+    // The description used to say "a scale, not a measurement" and then invite
+    // the reader to type a price so the row could derive spend from it. On
+    // Antigravity that invitation was false: the source marks every window
+    // `percentOfAllowance: false`, so the row prints "no dollar limit set" and no
+    // figure here reaches it. The field is hidden for both share-only plans now,
+    // and its copy is asserted anyway so a future rule cannot resurrect the
+    // promise without saying so here.
+    for (const kind of ['codex', 'antigravity']) {
+      const spec = ruleFor(kind, 'Allowance');
+      expect(spec.applies, kind).toBe(false);
+      expect(spec.description, kind).toMatch(/share of/i);
+      expect(spec.description, kind).not.toMatch(/enter your plan's monthly price/i);
+    }
   });
 
   it('reads the Vercel allowance default from the catalogue rather than a literal', () => {
@@ -136,9 +172,12 @@ describe('per-kind field rules', () => {
     for (const option of options) {
       const rule: FieldApplicability | undefined = spec.conditions[option.value];
       expect(rule, `no rule for ${option.value}`).toBeDefined();
-      // An allowance applies exactly where a kind is tracked; `none` reads
-      // nothing, so it shows nothing.
-      expect(rule!.applies, option.value).toBe(option.value !== NO_KIND);
+      // A rule exists for every option, which is what this test is about. What
+      // the rule *says* varies by source now: an untracked slot reads nothing,
+      // and the two share-only plans have no allowance this field could feed.
+      expect(rule!.applies, option.value).toBe(
+        option.value !== NO_KIND && option.value !== 'codex' && option.value !== 'antigravity',
+      );
     }
   });
 
@@ -161,8 +200,15 @@ describe('per-kind field rules', () => {
       // is not in this list would advertise a measurement nothing performs.
       expect(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage'], kind)
         .toContain(meta.source);
-      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(true);
       expect(ruleFor(kind, 'RenewalDay').applies, kind).toBe(true);
+    }
+    // The allowance is the one field that is not universal now: it is shown
+    // exactly where a figure is read, which is the source-level rule above.
+    for (const kind of ['vercel-token-pass', 'opencode-go']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(true);
+    }
+    for (const kind of ['codex', 'antigravity']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(false);
     }
   });
 });
