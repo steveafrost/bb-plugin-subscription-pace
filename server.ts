@@ -514,37 +514,54 @@ export default function plugin(bb: BbPluginApi) {
   async function prerequisites(
     credentials: { gatewayApiKey: { isSet: boolean }; opencodeApiKey: { isSet: boolean } },
   ): Promise<Record<string, Prerequisite[]>> {
-    // Asked only for the kinds that exist, so a report for a provider nobody
-    // tracks never costs a process. Failures are "unknown" rather than unmet:
-    // "not installed" and "agreed" look identical from here, and claiming the
-    // first would send someone to install what they already have.
-    const needsCodex = CATALOG.some(kind => KIND_META[kind].source === 'codex-usage');
-    const needsAntigravity = CATALOG.some(kind => KIND_META[kind].source === 'antigravity-usage');
+    // Asked for every kind the catalogue can offer, not only the ones a slot
+    // tracks: the picker has to be able to say what Antigravity would need the
+    // moment someone selects it, which is before any slot stores that kind.
+    //
+    // Both answers are cached by their source — the provider registry by BB, the
+    // CLI report for a minute — so opening the page twice does not spawn twice.
+    const offers = (source: Source) => CATALOG.some(kind => KIND_META[kind].source === source);
     const [codexState, antigravityUsage] = await Promise.all([
-      needsCodex ? codexProviderState(bb) : Promise.resolve(null),
-      needsAntigravity ? antigravity.read(false) : Promise.resolve(null),
+      offers('codex-usage') ? codexProviderState(bb) : Promise.resolve(null),
+      offers('antigravity-usage') ? antigravity.read(false) : Promise.resolve(null),
     ]);
 
-    const codex: Prerequisite[] = [
-      {
-        kind: 'cli',
-        label: 'Codex CLI',
-        isSet: codexState === null || codexState.status !== 'not_installed',
-        detail: codexState?.canInstall === false
-          ? 'Install it from https://developers.openai.com/codex/cli.'
-          : `Install it from https://developers.openai.com/codex/cli, then run \`${codexState?.loginCommand ?? 'codex'}\` to sign in.`,
-      },
-      {
-        kind: 'sign-in',
-        label: 'Codex sign-in',
-        isSet: codexState !== null && (codexState.status === 'ready' || codexState.status === 'unknown'),
-        detail: `Run \`${codexState?.loginCommand ?? 'codex'}\` in a terminal, then reload this plugin.`,
-      },
-    ];
-    // An absent provider says nothing about either step, so neither is claimed.
-    const codexKnown = codexState === null
-      ? codex.map(entry => ({ ...entry, isSet: false }))
-      : codex;
+    const codexLogin = codexState?.loginCommand ?? 'codex';
+    // `null` means BB listed no provider for the id, which is what happens both
+    // when the provider is disabled and when its CLI is absent. That does not say
+    // which step is missing, so both are listed — the same honesty `setupHint`
+    // uses for the same state, and the alternative is telling someone to install
+    // a CLI they may already have.
+    const codexKnown: Prerequisite[] = codexState === null
+      ? [
+        {
+          kind: 'cli',
+          label: 'ChatGPT / Codex provider',
+          isSet: false,
+          detail: 'Enable BB\'s Codex provider on its Providers page, then install the CLI from '
+            + 'https://developers.openai.com/codex/cli.',
+        },
+        {
+          kind: 'sign-in',
+          label: 'Codex sign-in',
+          isSet: false,
+          detail: `Run \`${codexLogin}\` in a terminal to sign in, then reload this plugin.`,
+        },
+      ]
+      : [
+        {
+          kind: 'cli',
+          label: 'Codex CLI',
+          isSet: codexState.status !== 'not_installed',
+          detail: 'Install it from https://developers.openai.com/codex/cli.',
+        },
+        {
+          kind: 'sign-in',
+          label: 'Codex sign-in',
+          isSet: codexState.status === 'ready' || codexState.status === 'unknown',
+          detail: `Run \`${codexLogin}\` in a terminal, then reload this plugin.`,
+        },
+      ];
 
     const antigravityEntries: Prerequisite[] = antigravityUsage === null
       ? []
