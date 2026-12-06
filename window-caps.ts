@@ -11,6 +11,10 @@
  * Two components draw these bars, the row and the chart's caption, and they must
  * agree: a legend saying "13 of 100" beside a bar that fills 65% is worse than
  * either alone. The table lives here so there is one answer.
+ *
+ * Antigravity's windows are independent, not nested: its weekly and five-hour
+ * limits are each a share of their own 100, exactly like Codex's, so they are
+ * deliberately absent from the table rather than mapped to a fraction.
  */
 
 /**

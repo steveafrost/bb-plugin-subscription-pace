@@ -11,6 +11,7 @@ import { readOpencodeUsage } from './sources/opencode-usage.js';
 import {
   readCodexUsage, CODEX_PROVIDER, type ProviderState, type ProviderUsage,
 } from './sources/codex-usage.js';
+import { readAntigravityUsage, type AntigravityUsage } from './sources/antigravity-usage.js';
 import type { Measure } from './sources/types.js';
 import {
   createSampleStore,
@@ -309,6 +310,14 @@ export type CollectorKeys = {
   codex: ProviderUsage | null;
   /** What BB knows about the Codex provider itself, for explaining a failure. */
   codexState?: ProviderState | null;
+  /**
+   * The Antigravity CLI's answer, or null when it was not asked.
+   *
+   * A CLI run rather than a request: it arrives already resolved because
+   * spawning a process is server-only work, and null means the caller could not
+   * run it at all — which the slot reports as unavailable rather than as zero.
+   */
+  antigravity?: AntigravityUsage | null;
 };
 
 export function createCollector(options: {
@@ -332,7 +341,14 @@ export function createCollector(options: {
     // The Codex answer is fingerprinted by status, never by content: it changes
     // with every request, and folding it into the key would defeat the cache
     // and re-ask the provider on every render.
-    keys: { gateway: keys.gateway, opencode: keys.opencode, codex: keys.codex?.status ?? null },
+    keys: {
+      gateway: keys.gateway,
+      opencode: keys.opencode,
+      codex: keys.codex?.status ?? null,
+      // Status only, for the same reason as Codex: the report changes with every
+      // run, and folding it in would defeat the cache and re-spawn the CLI.
+      antigravity: keys.antigravity?.status ?? null,
+    },
     slots: slots.map(slot => [
       slot.index, slot.kind, slot.enabled, slot.label, slot.allowanceUsd,
       slot.renewalDay,
@@ -402,7 +418,9 @@ export function createCollector(options: {
           options.fetch ?? fetch,
           controller.signal,
         )
-        : readCodexUsage(keys.codex ?? undefined, today, keys.codexState ?? null);
+        : slot.source === 'antigravity-usage'
+          ? readAntigravityUsage(keys.antigravity ?? undefined, today)
+          : readCodexUsage(keys.codex ?? undefined, today, keys.codexState ?? null);
 
     if (!result.ok) return blank(slot, result.reason, result.hint ?? null);
     const measure: Measure = result.measure;

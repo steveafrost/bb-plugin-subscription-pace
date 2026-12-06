@@ -33,6 +33,7 @@ export const CATALOG = [
   'vercel-token-pass',
   'opencode-go',
   'codex',
+  'antigravity',
 ] as const;
 export type SubscriptionKind = (typeof CATALOG)[number];
 
@@ -44,7 +45,11 @@ export type SubscriptionKind = (typeof CATALOG)[number];
  * time someone typed, and it made the plugin advertise subscriptions it could
  * not see.
  */
-export type Source = 'vercel-gateway' | 'opencode-usage' | 'codex-usage';
+export type Source =
+  | 'vercel-gateway'
+  | 'opencode-usage'
+  | 'codex-usage'
+  | 'antigravity-usage';
 
 export type KindMeta = {
   label: string;
@@ -124,6 +129,23 @@ export const KIND_META: Record<SubscriptionKind, KindMeta> = {
     // reset instant, which overrides this whenever it is present.
     renewalDay: 1,
     measures: 'The share of your plan the provider reports as used, with its own reset date.',
+  },
+  antigravity: {
+    label: 'Antigravity (Gemini)',
+    // Measured by the CLI's own `/usage` command, which asks Google for the
+    // account's quota and prints it. Nothing is derived here either: the CLI
+    // reports a remaining fraction per window, so the percentage is the
+    // provider's own number inverted, not a token count divided by a ceiling.
+    source: 'antigravity-usage',
+    // Google publishes a share of a plan whose price it never states. This is a
+    // nominal scale for the chart, never money: the row refuses to multiply a
+    // percentage by a figure the user did not enter, and this one is the
+    // plugin's own placeholder.
+    allowanceUsd: 20,
+    // The CLI reports a reset instant for every window and it wins whenever it
+    // is present. The weekly window is the one that runs out at renewal.
+    renewalDay: 1,
+    measures: 'The remaining share the Antigravity CLI reports per window, and each window’s own reset.',
   },
 };
 

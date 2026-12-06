@@ -157,25 +157,31 @@ describe('config catalogue', () => {
     for (const kind of CATALOG) expect(KIND_META[kind]).toBeDefined();
   });
 
-  it('offers exactly the three subscriptions this plugin can read', () => {
+  it('offers exactly the subscriptions this plugin can read', () => {
     // The rule the catalogue now exists to enforce: a kind is listed only if
     // picking it produces a number with nothing typed in. Every plan that
-    // needed a figure per period — Claude, Copilot, Cursor, Gemini, both APIs,
-    // and the blank "something else" — is gone, because demanding a number
-    // every month is not tracking and it made setup the hard part.
-    expect([...CATALOG]).toEqual(['vercel-token-pass', 'opencode-go', 'codex']);
+    // needed a figure per period — Claude, Copilot, Cursor, both APIs, and the
+    // blank "something else" — is gone, because demanding a number every month
+    // is not tracking and it made setup the hard part.
+    //
+    // Antigravity's Gemini plan is here because its CLI publishes the quota: the
+    // "Gemini" plan a hand-entered slot used to represent was the same
+    // subscription read by bookkeeping, and it is the CLI that makes it a
+    // measurement.
+    expect([...CATALOG]).toEqual(['vercel-token-pass', 'opencode-go', 'codex', 'antigravity']);
   });
 
   it('gives every kind a source that reads the provider itself', () => {
     // No `manual` source exists to fall back to, so this asserts the stronger
     // claim: every catalogue entry is measured by a source function, and the
-    // three sources are exactly the three the collector can dispatch to.
+    // four sources are exactly the four the collector can dispatch to.
     const sources = Object.values(KIND_META).map(meta => meta.source);
     expect(new Set(sources)).toEqual(
-      new Set(['vercel-gateway', 'opencode-usage', 'codex-usage']),
+      new Set(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage']),
     );
     for (const [kind, meta] of Object.entries(KIND_META)) {
-      expect(['vercel-gateway', 'opencode-usage', 'codex-usage'], kind).toContain(meta.source);
+      expect(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage'], kind)
+        .toContain(meta.source);
     }
   });
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRpc } from '@get-bb/plugin-sdk/app';
-import type { rpcContract } from '../server.js';
+import type { Prerequisite, rpcContract } from '../server.js';
 import { KIND_META, isChosenKind, type SubscriptionKind } from '../config.js';
 
 type SectionData = Awaited<ReturnType<typeof fetchSection>>;
@@ -56,6 +56,8 @@ function slotNeeds(source: string): string {
       return 'Reads OpenCode’s usage percentage. Works with no key if OpenCode is signed in on this machine.';
     case 'codex-usage':
       return 'Reads your plan’s quota through BB’s Codex provider. Nothing to enter — sign in on BB’s Providers page.';
+    case 'antigravity-usage':
+      return 'Reads the quota the Antigravity CLI reports for your Google plan. Nothing to enter — the CLI’s own sign-in is all it needs.';
     default:
       // Unreachable while every catalogue kind is read live, and written as a
       // neutral statement rather than an instruction so that a future source
@@ -193,6 +195,33 @@ function CredentialsSummary({
         Paste them in the two key fields above this section. Those belong to BB’s settings form and
         save there; “Save slots” below does not cover them.
       </p>
+    </div>
+  );
+}
+
+/**
+ * What this kind needs that is not in place yet, named inside its own card.
+ *
+ * The credentials summary above the cards only speaks for keys this plugin
+ * stores. Codex and Antigravity need something else — a CLI installed and signed
+ * in — and a row that reads "Not configured" is indistinguishable from a bug to
+ * anyone who has not been told which of the two is missing. Absent when nothing
+ * is outstanding, and absent entirely for a server that predates the field.
+ */
+function PrerequisiteList({ entries }: { entries: Prerequisite[] | undefined }) {
+  const unmet = (entries ?? []).filter(entry => !entry.isSet);
+  if (unmet.length === 0) return null;
+  return (
+    <div className="mb-2 rounded-md border border-[var(--border)] px-2 py-1.5 text-xs">
+      <ul className="space-y-1">
+        {unmet.map(entry => (
+          <li key={`${entry.kind}:${entry.label}`}>
+            <span className="font-medium">Not set: {entry.label}</span>
+            {' — '}
+            <span className="text-muted-foreground">{entry.detail}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -347,6 +376,9 @@ export function SlotSettingsSection() {
                       + 'fields it needs and where its figure comes from.'
                     : slotNeeds(source)}
                 </p>
+                {source === null
+                  ? null
+                  : <PrerequisiteList entries={section.prerequisites?.[kind]} />}
                 <div className="grid gap-3 sm:grid-cols-2">
                   {visible.map(({ field, required }) => (
                     <Field

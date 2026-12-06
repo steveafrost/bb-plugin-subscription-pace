@@ -11,7 +11,9 @@ import { CATALOG, KIND_META, NO_KIND, readSlots } from './config.js';
  * lands on one of them. There is no `manual` member, and that is the point: the
  * hand-entered path was removed rather than left unreachable.
  */
-const LIVE_SOURCES = ['vercel-gateway', 'opencode-usage', 'codex-usage'] as const;
+const LIVE_SOURCES = [
+  'vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage',
+] as const;
 
 const NOW = Date.parse('2026-11-09T12:00:00.000Z');
 const now = () => NOW;
@@ -781,6 +783,48 @@ describe('slots', () => {
     expect(snapshot.slots[0]!.status).toBe('ok');
     expect(snapshot.slots[2]!.source).toBe('vercel-gateway');
     expect(snapshot.slots[2]!.status).toBe('ok');
+  });
+
+  it('measures an Antigravity slot from the CLI report, on its own weekly reset', async () => {
+    // The fourth source, end to end: the CLI's report enters as data and leaves
+    // as a percentage and a reset date, with no dollar figure and no history the
+    // CLI never published.
+    const snapshot = await collector(router({}))
+      .measure(readSlots(slotValues({ slot3Kind: 'antigravity' })), {
+        ...keys,
+        antigravity: {
+          status: 'ok',
+          groups: [{
+            name: 'Gemini Models',
+            buckets: [
+              { name: 'Weekly limit', window: 'weekly', usedPercent: 12, resetsAt: '2026-11-16T00:00:00.000Z' },
+              { name: 'Five Hour limit', window: '5h', usedPercent: 80, resetsAt: '2026-11-09T17:00:00.000Z' },
+            ],
+          }],
+        },
+      });
+    const antigravity = snapshot.slots[2]!;
+    expect(antigravity.status).toBe('ok');
+    // The weekly window, not the five-hour one that resets this evening.
+    expect(antigravity.usedPercent).toBeCloseTo(12, 5);
+    expect(antigravity.resetsAt).toBe('2026-11-16T00:00:00.000Z');
+    expect(antigravity.periodWindow).toBe('Weekly limit');
+    // A share of a plan Google never prices: no dollars, and the row must not
+    // derive any from the slot's nominal allowance.
+    expect(antigravity.spentUsd).toBeNull();
+    expect(antigravity.percentOfAllowance).toBe(false);
+    // No history endpoint exists, so the series is a marker rather than a curve.
+    expect(antigravity.daily).toEqual([{ day: '2026-11-09', percent: 12 }]);
+    expect(antigravity.ratePercentPerDay).toBeNull();
+  });
+
+  it('leaves an Antigravity slot unreadable rather than 0% when the CLI was never run', async () => {
+    // No answer at all is the state a fresh install is in: the CLI is missing or
+    // signed out. A 0% row would read as "nothing spent on Gemini".
+    const snapshot = await collector(router({}))
+      .measure(readSlots(slotValues({ slot2Kind: 'antigravity' })), { ...keys, antigravity: null });
+    expect(snapshot.slots[1]!.status).toBe('unavailable');
+    expect(snapshot.slots[1]!.usedPercent).toBeNull();
   });
 
   it('measures a slot naming a readable kind, and never asks for a typed figure', async () => {

@@ -30,14 +30,18 @@ const SOURCE_COPY: Record<SlotSnapshot['source'], string> = {
   'vercel-gateway': 'AI Gateway balance',
   'opencode-usage': 'OpenCode usage endpoint',
   'codex-usage': "BB's Codex provider",
+  'antigravity-usage': 'Antigravity CLI quota',
 };
 
 /**
- * OpenCode publishes a live percentage and nothing else, so its line is built
- * from this plugin's own once-a-day observations. Saying so in the row keeps a
- * reader from assuming the provider supplied a history it does not have.
+ * Sources that publish a live percentage and no history.
+ *
+ * OpenCode's line is built from this plugin's own once-a-day observations and
+ * Antigravity's is a single marker. Saying so in the row keeps a reader from
+ * assuming the provider supplied a history it does not have.
  */
 function seriesNote(slot: SlotSnapshot): string | null {
+  if (slot.source === 'antigravity-usage') return 'Quota only — no history from the CLI';
   if (slot.source !== 'opencode-usage') return null;
   const sampled = slot.daily.filter(point => point.percent > 0).length;
   if (sampled < 2) return 'No trend yet — sampled once a day';

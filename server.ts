@@ -8,10 +8,11 @@ import { createCollector } from './collector.js';
 import {
   CODEX_PROVIDER, type ProviderState, type ProviderUsage,
 } from './sources/codex-usage.js';
+import { createAntigravityMonitor } from './sources/antigravity-usage.js';
 import { createSampleStore } from './sources/opencode-history.js';
 import { createSlotStore, kindChoices, type SlotValues } from './slots-store.js';
 import {
-  KIND_META, NO_KIND, SLOT_COUNT, UNTRACKED_META, isChosenKind, readSlots, type Source,
+  CATALOG, KIND_META, NO_KIND, SLOT_COUNT, UNTRACKED_META, isChosenKind, readSlots, type Source,
 } from './config.js';
 
 /** The subset of `providerStates()` this plugin reads, named so it stays checkable. */
@@ -23,7 +24,7 @@ const slotSchema = z.object({
   index: z.number().int().nonnegative(),
   kind: z.string(),
   label: z.string(),
-  source: z.enum(['vercel-gateway', 'opencode-usage', 'codex-usage']),
+  source: z.enum(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage']),
   status: z.enum(['ok', 'disabled', 'unauthenticated', 'unavailable']),
   allowanceUsd: z.number().finite().nonnegative(),
   allowanceEntered: z.boolean(),
@@ -120,6 +121,20 @@ export const rpcContract = defineRpcContract({
         gatewayApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
         opencodeApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
       }),
+      /**
+       * What each kind needs before it can report a number, keyed by kind.
+       *
+       * Beside `credentials` rather than inside it, because not every
+       * prerequisite is a key this plugin stores: Codex needs BB's provider
+       * signed in and Antigravity needs its CLI signed in, and neither is a
+       * secret the settings form could hold.
+       */
+      prerequisites: z.record(z.string(), z.array(z.object({
+        kind: z.enum(['cli', 'sign-in', 'credential']),
+        label: z.string(),
+        isSet: z.boolean(),
+        detail: z.string(),
+      }))),
     }).strict(),
   },
   saveSlotSettings: {
@@ -205,6 +220,24 @@ function conditionsFor(field: Parameters<typeof applicability>[1]): Record<strin
  * that source actually uses. Nothing here is fixed to a subscription, which is
  * what lets a provider be chosen and dropped freely.
  */
+/**
+ * What the plugin needs to know about each subscription before a slot can read it.
+ *
+ * This exists so a slot can say why it has no number *before* it is saved and
+ * measured. Every source here does its reading somewhere this plugin cannot
+ * see, and the commonest first-run failure is not a bug in the collector — it
+ * is a credential nobody has supplied yet. Reporting that as "not set" beside
+ * the card that needs it is cheaper than sending the reader to a row that says
+ * "Not configured".
+ */
+export type Prerequisite = {
+  kind: 'cli' | 'sign-in' | 'credential';
+  label: string;
+  isSet: boolean;
+  /** Where the reader fixes it, in one sentence. */
+  detail: string;
+};
+
 export function slotFieldSpecs(values: SlotValues) {
   const fields: {
     key: string; kind: 'boolean' | 'number' | 'select' | 'text';
@@ -276,7 +309,7 @@ export function slotFieldSpecs(values: SlotValues) {
       // window is the one driving the row (`percentOfAllowance`), which is the
       // fallback when no weekly reading is available, so neither "always" nor
       // "never" is true.
-      description: source === 'codex-usage'
+      description: source === 'codex-usage' || source === 'antigravity-usage'
         // A nominal scale: the provider reports a share of a plan it never
         // prices, so a catalogue figure here is how the chart is drawn, not a
         // measurement. Said plainly, because a default that looks like a real
@@ -304,7 +337,7 @@ export function slotFieldSpecs(values: SlotValues) {
       // comes from here", which told the reader to fix a field the collector had
       // stopped reading — and left them no way to know the date was right.
       description: `Fallback only, default ${allowanceMeta.renewalDay}. `
-        + 'Every source that publishes its own reset — Vercel, OpenCode and Codex all do — overrides this. '
+        + 'Every source that publishes its own reset — all four do — overrides this. '
         + 'It decides the period only when the provider returns no reset.',
       value: typeof values[`slot${n}RenewalDay`] === 'number' ? values[`slot${n}RenewalDay`] as number : null,
       placeholder: allowanceMeta.renewalDay,
@@ -466,13 +499,109 @@ export default function plugin(bb: BbPluginApi) {
   const collector = createCollector({ samples });
   bb.onDispose(() => collector.dispose());
 
+  // The Antigravity CLI takes about two seconds and rewrites its own state per
+  // run, so its answer is shared across every slot and reused for a minute.
+  const antigravity = createAntigravityMonitor();
+
+  /**
+   * What each kind needs before its row can show a number.
+   *
+   * Answered from things this side can see — BB's provider registry, a CLI's own
+   * report, and whether a stored secret is set at all — so the settings page can
+   * say "this is not installed" beside the card about to track it, rather than
+   * leaving the reader to discover it from a row that says "Not configured".
+   */
+  async function prerequisites(
+    credentials: { gatewayApiKey: { isSet: boolean }; opencodeApiKey: { isSet: boolean } },
+  ): Promise<Record<string, Prerequisite[]>> {
+    // Asked only for the kinds that exist, so a report for a provider nobody
+    // tracks never costs a process. Failures are "unknown" rather than unmet:
+    // "not installed" and "agreed" look identical from here, and claiming the
+    // first would send someone to install what they already have.
+    const needsCodex = CATALOG.some(kind => KIND_META[kind].source === 'codex-usage');
+    const needsAntigravity = CATALOG.some(kind => KIND_META[kind].source === 'antigravity-usage');
+    const [codexState, antigravityUsage] = await Promise.all([
+      needsCodex ? codexProviderState(bb) : Promise.resolve(null),
+      needsAntigravity ? antigravity.read(false) : Promise.resolve(null),
+    ]);
+
+    const codex: Prerequisite[] = [
+      {
+        kind: 'cli',
+        label: 'Codex CLI',
+        isSet: codexState === null || codexState.status !== 'not_installed',
+        detail: codexState?.canInstall === false
+          ? 'Install it from https://developers.openai.com/codex/cli.'
+          : `Install it from https://developers.openai.com/codex/cli, then run \`${codexState?.loginCommand ?? 'codex'}\` to sign in.`,
+      },
+      {
+        kind: 'sign-in',
+        label: 'Codex sign-in',
+        isSet: codexState !== null && (codexState.status === 'ready' || codexState.status === 'unknown'),
+        detail: `Run \`${codexState?.loginCommand ?? 'codex'}\` in a terminal, then reload this plugin.`,
+      },
+    ];
+    // An absent provider says nothing about either step, so neither is claimed.
+    const codexKnown = codexState === null
+      ? codex.map(entry => ({ ...entry, isSet: false }))
+      : codex;
+
+    const antigravityEntries: Prerequisite[] = antigravityUsage === null
+      ? []
+      : [
+        {
+          kind: 'cli',
+          label: 'Antigravity CLI (agy)',
+          isSet: antigravityUsage.status !== 'not_installed',
+          detail: 'Install it from https://antigravity.google.',
+        },
+        {
+          kind: 'sign-in',
+          label: 'Antigravity sign-in',
+          isSet: antigravityUsage.status === 'ok',
+          detail: 'Run `agy` in a terminal to sign in, then refresh.',
+        },
+      ];
+
+    return {
+      'vercel-token-pass': [{
+        kind: 'credential',
+        label: 'Vercel AI Gateway API key',
+        isSet: credentials.gatewayApiKey.isSet,
+        detail: 'Paste the `vck_...` key in the key field above the slots.',
+      }],
+      'opencode-go': [{
+        kind: 'credential',
+        label: 'OpenCode API key',
+        // A machine signed in to OpenCode needs no key pasted here, and the
+        // fallback is discovered at read time. Saying "set" whenever the stored
+        // key is absent would be a guess, so the detail names the alternative.
+        isSet: credentials.opencodeApiKey.isSet,
+        detail: 'Works with no key when OpenCode is signed in on this machine. Otherwise paste '
+          + 'the `oc_s_...` key in the key field above the slots.',
+      }],
+      codex: codexKnown,
+      antigravity: antigravityEntries,
+    };
+  }
+
   async function snapshot(refresh: boolean) {
     const credentials = await credentialsHandle.get() as Record<string, unknown>;
     const asKey = (name: string) =>
       typeof credentials[name] === 'string' ? credentials[name] as string : '';
-    const codex = await codexUsage(bb);
+    const current = readSlots(await slots.read());
+    // Both answers are asked for in parallel: they are independent processes and
+    // requests, and doing them in sequence made the panel wait for one before
+    // starting the other. Neither is asked for unless a slot wants it — an
+    // install that tracks neither Codex nor Antigravity should spawn nothing.
+    const [codex, antigravityUsage] = await Promise.all([
+      current.some(slot => slot.source === 'codex-usage') ? codexUsage(bb) : Promise.resolve(null),
+      current.some(slot => slot.source === 'antigravity-usage')
+        ? antigravity.read(refresh)
+        : Promise.resolve(null),
+    ]);
     return collector.measure(
-      readSlots(await slots.read()),
+      current,
       {
         gateway: asKey('gatewayApiKey'),
         opencode: asKey('opencodeApiKey'),
@@ -486,6 +615,7 @@ export default function plugin(bb: BbPluginApi) {
         codexState: codex === null || codex.status !== 'ok'
           ? await codexProviderState(bb)
           : null,
+        antigravity: antigravityUsage,
       },
       refresh,
     );
@@ -534,6 +664,7 @@ export default function plugin(bb: BbPluginApi) {
           fields: byIndex.get(index) ?? [],
         })),
         credentials,
+        prerequisites: await prerequisites(credentials),
       };
     },
     saveSlotSettings: async ({ values }) => {
@@ -541,8 +672,11 @@ export default function plugin(bb: BbPluginApi) {
         await slots.write(values as SlotValues);
         // A fresh figure or a changed subscription must be measured again: the
         // collector caches per credential, and the old answer belongs to the
-        // settings that produced it.
+        // settings that produced it. The Antigravity answer is cached for the
+        // same minute and is forgotten too, because a slot may have just been
+        // switched onto it and would otherwise wait out that cache.
         collector.invalidate();
+        antigravity.invalidate();
         return { ok: true, error: null };
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };

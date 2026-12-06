@@ -452,6 +452,26 @@ describe('Subscription Pace panel', () => {
     expect(scroller!.className).toContain('flex-1');
   });
 
+  it('names an Antigravity row by its CLI quota and says it has no history', async () => {
+    // The CLI publishes the quota and nothing about the past, so the row must not
+    // imply a provider-supplied curve. It also prints no dollars: Google states a
+    // share of a plan and never a price.
+    const view = await renderPanel(snapshot([
+      slot({
+        index: 4, kind: 'antigravity', label: 'Antigravity (Gemini)', source: 'antigravity-usage',
+        allowanceUsd: 20, usedPercent: 10, spentUsd: null, remainingUsd: null,
+        percentOfAllowance: false, periodWindow: 'Weekly limit',
+        windows: [{ key: 'Weekly limit', percent: 10, resetsAt: '2026-11-16T00:00:00.000Z' }],
+        resetsAt: '2026-11-16T00:00:00.000Z', renewal: '2026-11-16',
+        periodStart: '2026-11-10', periodEnd: day(9),
+        daily: [{ day: day(9), percent: 10 }],
+      }),
+    ]));
+    expect(await view.findByText('Antigravity CLI quota')).toBeTruthy();
+    expect(view.getByText(/no dollar limit set/)).toBeTruthy();
+    expect(view.getByText(/Quota only — no history from the CLI/)).toBeTruthy();
+  });
+
   it('names the sampled series on the OpenCode row', async () => {
     // OpenCode publishes no history, so the line comes from our own samples and
     // the row must not imply the provider supplied one.

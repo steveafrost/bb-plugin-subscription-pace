@@ -157,7 +157,10 @@ describe('per-kind field rules', () => {
     // switch: an allowance and a renewal day apply to every tracked kind, and
     // there is no source left whose kind shows neither.
     for (const [kind, meta] of Object.entries(KIND_META)) {
-      expect(['vercel-gateway', 'opencode-usage', 'codex-usage'], kind).toContain(meta.source);
+      // Every source here is one the collector dispatches to. A kind whose source
+      // is not in this list would advertise a measurement nothing performs.
+      expect(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage'], kind)
+        .toContain(meta.source);
       expect(ruleFor(kind, 'Allowance').applies, kind).toBe(true);
       expect(ruleFor(kind, 'RenewalDay').applies, kind).toBe(true);
     }
@@ -179,11 +182,18 @@ describe('the settings page renders the rules', () => {
         gatewayApiKey: { label: 'Vercel AI Gateway API key', isSet: Boolean(values.gatewaySet) },
         opencodeApiKey: { label: 'OpenCode API key', isSet: Boolean(values.opencodeSet) },
       },
+      prerequisites: {},
     };
   };
 
-  const mount = async (values: Record<string, string | number>) => {
-    const payload = section(values);
+  const mount = async (
+    values: Record<string, string | number>,
+    // Folded over the payload's empty prerequisite map, so a test can describe
+    // what a CLI-shaped kind is still missing without the fixture growing its
+    // own copy of the server's judgement.
+    prerequisites: Record<string, { kind: 'cli' | 'sign-in'; label: string; isSet: boolean; detail: string }[]> = {},
+  ) => {
+    const payload = { ...section(values), prerequisites };
     const view = renderSlot(
       { component: SlotSettingsSection },
       { id: 'slots' } as never,
@@ -213,6 +223,42 @@ describe('the settings page renders the rules', () => {
     expect(view.queryByLabelText(/Spend so far this period/)).toBeNull();
     expect(view.getAllByLabelText(/Allowance per period/).length).toBe(2);
     expect(view.getByText(/Works with no key if OpenCode is signed in on this machine/)).toBeTruthy();
+  });
+
+  it('names an unmet prerequisite inside the card that would rely on it', async () => {
+    // Codex and Antigravity need something this plugin does not store — a CLI
+    // installed and signed in — so the credentials summary above the cards cannot
+    // speak for them. A row reading "Not configured" is otherwise the only
+    // signal, and it does not say whether to install something or sign in.
+    const { view } = await mount({ slot1Kind: 'antigravity' }, {
+      antigravity: [
+        { kind: 'cli', label: 'Antigravity CLI (agy)', isSet: true, detail: 'Install it from https://antigravity.google.' },
+        { kind: 'sign-in', label: 'Antigravity sign-in', isSet: false, detail: 'Run `agy` in a terminal to sign in, then refresh.' },
+      ],
+    });
+    await expand(view, 'Antigravity');
+    expect(view.getByText(/Not set: Antigravity sign-in/)).toBeTruthy();
+    // The installed CLI is not named: only what is outstanding is listed, and
+    // listing what is already there beside it makes the reader compare lines.
+    expect(view.queryByText(/Not set: Antigravity CLI/)).toBeNull();
+  });
+
+  it('says nothing about prerequisites once they are all met', async () => {
+    const { view } = await mount({ slot1Kind: 'antigravity' }, {
+      antigravity: [
+        { kind: 'cli', label: 'Antigravity CLI (agy)', isSet: true, detail: 'Install it.' },
+        { kind: 'sign-in', label: 'Antigravity sign-in', isSet: true, detail: 'Sign in.' },
+      ],
+    });
+    await expand(view, 'Antigravity');
+    expect(view.queryByText(/Not set:/)).toBeNull();
+  });
+
+  it('says Antigravity needs nothing entered, only its CLI signed in', async () => {
+    const { view } = await mount({ slot1Kind: 'antigravity' });
+    await expand(view, 'Antigravity');
+    expect(view.getByText(/Reads the quota the Antigravity CLI reports/)).toBeTruthy();
+    expect(view.queryByLabelText(/Spend so far this period/)).toBeNull();
   });
 
   it('says Codex needs nothing entered here', async () => {

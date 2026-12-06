@@ -3,10 +3,10 @@
 One panel for several AI subscription allowances: how much of each is used, whether it lasts
 to its reset, and which of them needs attention — one chart with a filter per subscription.
 
-Five slots, and any one of them can track any of the three subscriptions this plugin can
-actually read: **Vercel Token Pass**, **OpenCode Go**, and **ChatGPT / Codex**. No slot is fixed to a
-subscription: nothing here decides what you pay for, and a provider can be dropped from a slot by
-setting it back to `Not tracked`.
+Five slots, and any one of them can track any of the four subscriptions this plugin can
+actually read: **Vercel Token Pass**, **OpenCode Go**, **ChatGPT / Codex** and
+**Antigravity (Gemini)**. No slot is fixed to a subscription: nothing here decides what you pay
+for, and a provider can be dropped from a slot by setting it back to `Not tracked`.
 
 That is the whole catalogue, and the reason is a decision rather than a gap. An earlier build also
 offered Claude, Copilot, Cursor, Gemini, the Anthropic and OpenAI APIs, and a plain "something
@@ -68,9 +68,10 @@ the top with an arrow saying so.
 | `vercel-gateway` | `GET ai-gateway.vercel.sh/v1/report?group_by=day&provider=token-pass` | per-day `total_cost`, for the shape of the curve |
 | `opencode-usage` | `GET opencode.ai/zen/go/v1/usage` | `usage.{rolling,weekly,monthly}.{percent, resetsAt}` |
 | `codex-usage` | `bb.sdk.system.usageLimits()` → BB's `provider-codex` | the plan's own `usedPercent` and reset, with no spend figure to report |
+| `antigravity-usage` | `agy -p /usage --output-format json` | each quota group's `remaining_fraction` and `reset_time`, for the Gemini plan and a Claude/GPT sibling |
 
 Both keys are ones bb already calls these services with (the AI Gateway key and the OpenCode
-key); no extra token is needed, and Codex needs no key of this plugin's at all.
+key); no extra token is needed, and Codex and Antigravity need no key of this plugin's at all.
 
 Three consequences worth knowing:
 
@@ -108,7 +109,7 @@ Three consequences worth knowing:
 
 ## Setup
 
-One optional paste, then pick a subscription. Two of the three providers need no setup at all.
+One optional paste, then pick a subscription. Three of the four providers need no setup at all.
 
 1. **Vercel Token Pass — paste the `vck_...` AI Gateway key once**, in the plugin's settings. This
    is the only provider that needs anything pasted. The key cannot be discovered: there is no
@@ -120,7 +121,10 @@ One optional paste, then pick a subscription. Two of the three providers need no
 3. **OpenCode Go — nothing to do if OpenCode is signed in on this machine**, because the plugin
    falls back to the credential OpenCode already stores in `~/.local/share/opencode/auth.json`.
    Paste the OpenCode key only if that sign-in is missing.
-4. **Pick a subscription in a slot.** The row shows a percentage and its reset date as soon as one
+4. **Antigravity (Gemini) — nothing to do if the `agy` CLI is installed and signed in.** The plugin
+   runs `agy -p /usage --output-format json` and reads the quota it prints. It never installs the
+   CLI or drives a sign-in; `/usage` spends no tokens, and it refreshes the CLI's own state.
+5. **Pick a subscription in a slot.** The row shows a percentage and its reset date as soon as one
    is picked. Nothing in the slot has to be filled in first, and setting it back to `Not tracked`
    empties it again.
 
@@ -168,6 +172,52 @@ Two things this source cannot do:
   The slot reports the window whose reset is furthest out — the one that runs out at renewal —
   while the shorter window is still listed beside it.
 
+## The slot read by a CLI rather than an endpoint
+
+Antigravity's Gemini plan publishes no HTTP usage endpoint that a third party can call: the quota
+is behind the OAuth token the `agy` CLI holds in the system keyring. So this slot asks the CLI,
+with `agy -p /usage --output-format json`, and reads what it prints:
+
+```json
+{"status": "SUCCESS",
+ "command": {"name": "usage", "data": {"groups": [{
+   "name": "Gemini Models",
+   "buckets": [
+     {"name": "Weekly Limit Remaining", "window": "weekly",
+      "remaining_fraction": 0.963, "reset_time": "2026-12-13T01:37:01Z"},
+     {"name": "Five Hour Limit Remaining", "window": "5h",
+      "remaining_fraction": 0.862, "reset_time": "2026-12-06T06:37:01Z"}]}]}}}
+```
+
+Three things follow, and each one is a decision rather than a detail:
+
+- **The percentage is the provider's own.** `remaining_fraction` is what Google says is left, so
+  `usedPercent` is that inverted. Nothing is derived from a token count, and no ceiling is guessed.
+- **The weekly window is the headline.** As with Codex, the slot reports the window whose reset is
+  furthest out, because that is the one that runs out at renewal; the five-hour window resets
+  several times a day and would read as a spike. It is still listed beside the headline bar.
+- **No dollars, and no history.** Google publishes a share of a plan and never a price, so the row
+  says "no dollar limit set" rather than inventing a denominator. The CLI reports the current state
+  of each window and nothing else, so the chart draws a single marker.
+
+The report also carries a `Claude and GPT models` group. On an account that has never called those
+models its buckets read `remaining_fraction: 1` at a `1970-01-01` reset — a placeholder, not a
+quota — so a bucket with no usable reset is dropped rather than drawn as a permanent 0% window.
+That group is measured only if the CLI ever reports a real reset for it.
+
+Two operational notes, because the CLI is a process and not a request:
+
+- **One run a minute, shared.** The answer is cached for sixty seconds and shared by every
+  Antigravity slot, matching the collector's own cache window. A panel open and the hourly
+  background sample do not each spawn a process.
+- **The CLI's own log is redirected.** `agy` writes a log file per run under
+  `~/.gemini/antigravity-cli/log` — 91,000 files and 1.3 GB on the machine this was written on — so
+  the run passes `--log-file` into the temp directory instead of adding to that.
+
+A CLI that is missing, signed out, or too slow is reported as such: the row names installation or
+sign-in, and the slot reads "Not configured" rather than 0%, because a plan with an unknown balance
+is not a plan with an empty one.
+
 ## When spend stops
 
 Token Pass stops reporting cost the moment the credit is gone, which looks identical to a
@@ -184,7 +234,7 @@ limit was reached rather than forecast.
 | --- | --- |
 | The header count | How many readable subscriptions are over their limit or on pace to be before they reset. |
 | `Resets Nov 20` | The provider's reset, when it publishes one, else the configured day. |
-| `A single dot` | That slot has one reading so far, so there is no trend to draw yet. |
+| `A single dot` | That slot has one reading so far, so there is no trend to draw yet. For Codex and Antigravity it is permanent, because neither provider publishes a history. |
 | Filter buttons | `All subscriptions` or one slot at a time; only readable slots get a button. |
 
 A status is never a dash. `Off` is not tracked, `Not configured` needs a credential, `Unreadable`
@@ -205,7 +255,12 @@ to nothing: one optional paste, then pick a subscription.
   its figure comes from and what, if anything, you must supply: Vercel reads the AI Gateway
   balance and needs the key above; Codex reads your plan's quota through BB's own provider and
   needs nothing entered; OpenCode reads its usage percentage and works with no key when OpenCode
-  is signed in on this machine.
+  is signed in on this machine; Antigravity reads the quota its CLI reports and needs only that
+  CLI signed in.
+- **A kind that needs a CLI names it inside its own card.** The credentials summary above the cards
+  can only speak for keys this plugin stores. Codex and Antigravity need a CLI installed and
+  signed in, which is neither a key nor this plugin's to manage, so the card lists whichever of
+  those two steps is still outstanding — and nothing at all when both are done.
 - **Only the picker is required.** A tracked slot cannot exist without a subscription named, so
   that control is marked. No figure is: every source falls back to a catalogue default, and a
   mark on a field that is already filled teaches you to ignore the mark. Nothing here blocks the
@@ -240,7 +295,7 @@ subscription's guess — confirm them before trusting the line.
 ## Development
 
 ```sh
-npm test          # 197 passing, two screenshot fixtures not in the repo
+npm test          # 220 passing, two screenshot fixtures not in the repo
 npx tsc --noEmit
 npm run build
 bb plugin install . --yes

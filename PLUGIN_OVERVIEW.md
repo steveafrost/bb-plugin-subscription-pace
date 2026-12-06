@@ -9,9 +9,9 @@ A single chart with every subscription as its own line, plus a filter to look at
 three at a time. Each row names the number that matters — the percentage used, the day the
 current rate runs the allowance out, and when it resets.
 
-**Vercel Token Pass**, **OpenCode Go** and **ChatGPT / Codex** are read live, and those three are
-the whole catalogue. Any of the five slots can take any of them; no slot is fixed to a
-subscription.
+**Vercel Token Pass**, **OpenCode Go**, **ChatGPT / Codex** and **Antigravity (Gemini)** are read
+live, and those four are the whole catalogue. Any of the five slots can take any of them; no slot
+is fixed to a subscription.
 
 An earlier build also listed Claude Pro / Max, GitHub Copilot, Cursor, Gemini, the Anthropic and
 OpenAI APIs, and a blank "something else" — and every one of them was a figure you had to type in
@@ -51,10 +51,11 @@ day 3, so ranking by percent would mislead. Each row carries its own verdict.
 | Vercel Token Pass | The AI Gateway spend report, read with the key bb already holds |
 | OpenCode Go | Its `/usage` endpoint, sampled hourly to build the trend it does not publish |
 | ChatGPT / Codex | BB's own Codex provider, which reads the plan's quota |
+| Antigravity (Gemini) | The `agy` CLI's own `/usage` report — a remaining fraction and a reset per window |
 
 Only one setting is a credential you must paste: the Vercel AI Gateway key, and only if you track
-Vercel Token Pass. Codex uses BB's own provider sign-in and takes no key here, and OpenCode works
-from the credential it already stores on this machine. The keys are stored in BB's own secret
+Vercel Token Pass. Codex uses BB's own provider sign-in, Antigravity uses the sign-in its CLI
+already holds, and OpenCode works from the credential it already stores on this machine. The keys are stored in BB's own secret
 files, never returned to the interface, and never sent anywhere except the provider they belong
 to. The settings page is told only whether each one is set, so it can name the one you are missing.
 
@@ -63,8 +64,8 @@ to. The settings page is told only whether each one is set, so it can name the o
 - **It does not guess.** A provider that cannot be read shows as unreadable, never as zero — a
   subscription with an unknown balance is not a subscription with an empty one.
 - **It does not invent history.** OpenCode publishes no series, so the plugin records one sample
-  a day and says so. Codex publishes only its current quota, so that row is a marker rather than
-  a curve.
+  a day and says so. Codex and Antigravity publish only their current quota, so those rows are
+  markers rather than curves.
 - **It does not project a figure that has already run out.** When the allowance is spent before
   the reset, the row names the last day it was spent instead of forecasting a future date.
 
@@ -80,7 +81,11 @@ to. The settings page is told only whether each one is set, so it can name the o
    falls back to the credential OpenCode stores in `~/.local/share/opencode/auth.json`. Paste the
    OpenCode key only when that sign-in is missing. Without a sign-in and without a key, that slot
    reads as not configured rather than 0%.
-4. **Pick a subscription in a slot.** The card shows only the fields that subscription uses, and
+4. **Antigravity (Gemini): nothing to do if the `agy` CLI is installed and signed in.** The plugin
+   runs its own `/usage` command once a minute at most and reads the quota it prints; it never
+   installs the CLI or drives a sign-in, and `/usage` spends no tokens. A missing or signed-out CLI
+   is named inside the slot's card.
+5. **Pick a subscription in a slot.** The card shows only the fields that subscription uses, and
    nothing in it has to be filled in: the allowance defaults to the vendor's figure and the
    renewal day is a fallback a provider's own reset overrides. Press **Save slots**, and the row
    shows a percentage and a reset date. "Not configured" means a key is missing or was rejected,
@@ -99,6 +104,7 @@ Allowance defaults, per subscription:
 | Vercel Token Pass | $150 per billing period | The pass's credit; both the percentage and the dollars divide by it |
 | OpenCode Go | none | The endpoint reports a share of a per-model limit it never names, so any figure here is a guess |
 | ChatGPT / Codex | $20 | A nominal scale, not a measurement — the provider reports a share and no price |
+| Antigravity (Gemini) | $20 | Also nominal: the CLI reports a share of a Google plan and no price |
 
 Every one of these is editable, and a live slot's row will contradict a stale default.
 
