@@ -97,33 +97,55 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const CONTENT_REGION = '[data-sidebar="content"]';
 
 /**
- * The card column in the panel bb is actually showing.
+ * Where the strip renders: the sidebar's bottom row, which is the footer's own
+ * cell.
+ *
+ * The card column was the previous anchor and it left a gap. bb's sidebar is a
+ * two-row grid — the card, then a `auto` row holding the footer — and the footer
+ * is a disclosure the content script hides. A hidden footer still reserves its
+ * row, so the strip sat at the bottom of the *card* and the row beneath it
+ * stayed empty: a visible band of sidebar below the widget, which is what this
+ * fixes. Appending into the footer's own cell makes that row size to the strip
+ * and leaves the widget flush with the sidebar's bottom edge, with only its own
+ * margin as inset.
+ *
+ * Found from `[data-sidebar="footer"]` rather than by counting grid children,
+ * so it does not depend on which row bb puts the rail in. If bb ever renders the
+ * row without that marker the card column is still a sound anchor — the strip
+ * then sits inside the card rather than under it, which is the previous, still
+ * legible, layout.
+ */
+const FOOTER_ROW = '[data-sidebar="footer"]';
+
+/**
+ * The bottom-row cell in the panel bb is actually showing.
  *
  * bb renders a desktop panel and a mobile drawer from the same component, and a
  * closed one stays in the tree: the off-canvas desktop panel keeps its width but
  * is moved off the left edge, and a closed drawer is zero-width. Picking the
- * first match would therefore portal into a card nobody can see, so the best
+ * first match would therefore portal into a row nobody can see, so the best
  * candidate is chosen by geometry — on screen and wide enough first, then wide
  * enough, then anything, so that the strip's own visibility test decides rather
  * than a hidden node winning the lookup.
  */
 function findSidebarBody(): HTMLElement | null {
-  const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>(CONTENT_REGION),
-  )
-    .map(content => content.parentElement)
-    .filter((column): column is HTMLElement => column !== null);
+  const resolves = (selector: string) =>
+    Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .map(match => match.parentElement)
+      .filter((row): row is HTMLElement => row !== null);
+  const candidates = resolves(FOOTER_ROW);
+  const rows = candidates.length > 0 ? candidates : resolves(CONTENT_REGION);
   const usable = (element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
     return { wide: rect.width >= MIN_WIDTH, onScreen: rect.left + rect.width > 0 };
   };
   let wideOnly: HTMLElement | null = null;
-  for (const candidate of candidates) {
-    const { wide, onScreen } = usable(candidate);
-    if (wide && onScreen) return candidate;
-    if (wide) wideOnly ??= candidate;
+  for (const row of rows) {
+    const { wide, onScreen } = usable(row);
+    if (wide && onScreen) return row;
+    if (wide) wideOnly ??= row;
   }
-  return wideOnly ?? candidates[0] ?? null;
+  return wideOnly ?? rows[0] ?? null;
 }
 
 /**

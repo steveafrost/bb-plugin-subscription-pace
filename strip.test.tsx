@@ -13,12 +13,11 @@ import type { SlotSnapshot, Snapshot } from './collector.js';
  * readable subscription, the remaining share of each, and no invented reading
  * for one that could not be read. Everything else belongs in the panel.
  *
- * The strip portals into the sidebar card, so each test builds the one piece of
- * sidebar markup it relies on: the flex column the thread list scrolls in, which
- * is found from `[data-sidebar="content"]`. Measuring is stubbed because jsdom
- * has no layout — `getBoundingClientRect` returns zeros — and the strip hides
- * itself under 180px rather than trying to draw a name and a percentage into a
- * rail.
+ * The strip portals into the sidebar's bottom row, so each test builds the one
+ * piece of sidebar markup it relies on: a grid cell holding `[data-sidebar="footer"]`,
+ * which is the row the strip takes over. Measuring is stubbed because jsdom has
+ * no layout — `getBoundingClientRect` returns zeros — and the strip hides itself
+ * under 180px rather than trying to draw a name and a percentage into a rail.
  */
 
 const WIDTH = 260;
@@ -26,17 +25,17 @@ const WIDTH = 260;
 let sidebar: HTMLDivElement;
 
 beforeEach(() => {
-  // bb's shape: the card column holds the thread list (`content`) and is where
-  // the strip belongs, above the rail's settings glyph rather than below the
-  // whole card where the window chrome sits.
+  // bb's shape: a two-row grid, the card on top and the footer's row beneath it.
+  // The content script hides the footer, and the strip renders into the row it
+  // leaves behind so the widget sits flush with the sidebar's bottom edge.
   sidebar = document.createElement('div');
-  sidebar.className = 'flex min-h-0 min-w-0 flex-1 flex-col';
+  sidebar.className = 'relative min-w-0 flex-1';
   sidebar.getBoundingClientRect = () =>
     ({ left: 0, width: WIDTH, height: 800, top: 0, bottom: 800, right: WIDTH, x: 0, y: 0,
       toJSON: () => ({}) }) as DOMRect;
-  const content = document.createElement('div');
-  content.dataset.sidebar = 'content';
-  sidebar.appendChild(content);
+  const footer = document.createElement('div');
+  footer.dataset.sidebar = 'footer';
+  sidebar.appendChild(footer);
   document.body.appendChild(sidebar);
 });
 
@@ -226,6 +225,19 @@ describe('the pace strip', () => {
     expect(root?.getAttribute('data-bb-plugin-scope-subscription-pace')).toBe('');
   });
 
+  it('renders into the footer’s row, so it sits flush with the sidebar bottom', async () => {
+    // The footer is hidden but still reserves its grid row, so anchoring to the
+    // card column left a band of empty sidebar beneath the strip. Taking the
+    // footer's own cell makes that row size to the widget instead.
+    const view = await stripWith(snapshot([slot({ index: 0 })]));
+    await view.findByText('Vercel Token Pass');
+    const root = sidebar.querySelector<HTMLElement>('[data-subscription-pace-strip]');
+    expect(root?.parentElement).toBe(sidebar);
+    // The footer is still there, hidden, and now holding the strip rather than
+    // sitting above it.
+    expect(sidebar.querySelector('[data-sidebar="footer"]')).not.toBeNull();
+  });
+
   it('omits an untracked slot entirely', async () => {
     // A slot on "Not tracked" is not a subscription that failed; it is one the
     // user does not have. Listing it as unreadable would invent a problem.
@@ -285,19 +297,19 @@ describe('the pace strip', () => {
     expect(getSnapshot).toHaveBeenCalledTimes(2);
   });
 
-  it('renders into the card that is on screen, not the first one in the DOM', async () => {
+  it('renders into the row that is on screen, not the first one in the DOM', async () => {
     // bb renders a desktop panel and a mobile drawer from one component, and a
     // closed one stays in the tree. An off-canvas desktop panel keeps its width
     // but sits off the left edge, so picking the first match portals the strip
-    // into a column nobody can see — the widget is then mounted and invisible.
+    // into a row nobody can see — the widget is then mounted and invisible.
     const offscreen = document.createElement('div');
-    offscreen.className = 'flex min-h-0 min-w-0 flex-1 flex-col';
+    offscreen.className = 'relative min-w-0 flex-1';
     offscreen.getBoundingClientRect = () =>
       ({ left: -WIDTH, width: WIDTH, height: 800, top: 0, bottom: 800, right: 0, x: -WIDTH,
         y: 0, toJSON: () => ({}) }) as DOMRect;
-    const offscreenContent = document.createElement('div');
-    offscreenContent.dataset.sidebar = 'content';
-    offscreen.appendChild(offscreenContent);
+    const offscreenFooter = document.createElement('div');
+    offscreenFooter.dataset.sidebar = 'footer';
+    offscreen.appendChild(offscreenFooter);
     // Before the visible one, which is what a portal keyed on document order hits.
     sidebar.before(offscreen);
 
