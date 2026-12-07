@@ -371,7 +371,12 @@ function trendNote(visible: SlotSnapshot[], today: string): string {
   const projected = visible.filter(slot => trendLine(slot, today, slot.renewal).length > 0);
   const missing = visible.filter(slot => !projected.includes(slot));
   const lead = projected.length > 0
-    ? ' The dashed line continues each subscription\u2019s trailing rate to its renewal.'
+    // A trend drawn from a period average is a weaker claim than one drawn from
+    // the trailing week, and the chart says which it is showing.
+    ? (projected.some(slot => slot.rateBasis === 'period')
+      ? ' The dashed line continues each subscription\u2019s pace to its renewal; '
+        + 'where the provider refused its daily report, that pace is the period average.'
+      : ' The dashed line continues each subscription\u2019s trailing rate to its renewal.')
     : '';
   if (missing.length === 0) return lead;
   // Two different reasons land in the same place, and the reason given has to
@@ -383,8 +388,19 @@ function trendNote(visible: SlotSnapshot[], today: string): string {
   const stopped = missing.filter(slot => slot.daily.length > 1);
   const parts: string[] = [];
   if (oneReading.length > 0) {
-    parts.push(`${names(oneReading)} ${oneReading.length === 1 ? 'has' : 'have'} one reading, `
-      + 'so there is no rate to continue');
+    // A refused report is a different fact from a provider that publishes no
+    // history, and the fix is different too, so the caption separates them
+    // rather than telling a Vercel user that Vercel has no daily series.
+    const refused = oneReading.filter(slot => slot.historyRefused);
+    const absent = oneReading.filter(slot => !slot.historyRefused);
+    if (refused.length > 0) {
+      parts.push(`${names(refused)} refused its daily report, `
+        + 'so there is no history to take a trailing rate from');
+    }
+    if (absent.length > 0) {
+      parts.push(`${names(absent)} ${absent.length === 1 ? 'has' : 'have'} one reading, `
+        + 'so there is no rate to continue');
+    }
   }
   if (stopped.length > 0) {
     parts.push(`${names(stopped)} ${stopped.length === 1 ? 'stopped spending before today, ' : 'stopped spending before today, '}`

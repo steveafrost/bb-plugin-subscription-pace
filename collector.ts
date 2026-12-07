@@ -34,6 +34,9 @@ export type SlotStatus = 'ok' | 'disabled' | 'unauthenticated' | 'unavailable';
 /** A cumulative percentage on one day. */
 export type PercentPoint = { day: string; percent: number };
 
+/** Where a slot's rate came from. See `SlotSnapshot['rateBasis']`. */
+export type RateBasis = 'recent' | 'period' | 'none';
+
 /** One subscription, already placed on the calendar. */
 export type SlotSnapshot = {
   index: number;
@@ -52,6 +55,17 @@ export type SlotSnapshot = {
   remainingUsd: number | null;
   /** Percent gained per day over the trailing window; null without a series. */
   ratePercentPerDay: number | null;
+  /**
+   * Which rate `ratePercentPerDay` is, because the two are not interchangeable.
+   *
+   * `recent` is the trailing seven-day slope. `period` is this period's average,
+   * used only when the provider refused to publish the history the trailing rate
+   * needs — Vercel answers 402 on `/v1/report` while the AI Gateway pool balance
+   * is negative. The average is coarser: one early burst lifts it all month and a
+   * quiet week does not bring it back down. Anything drawn from it says so.
+   * `none` means no rate is claimed and nothing is projected.
+   */
+  rateBasis: RateBasis;
   projectedPercent: number | null;
   /** The day the trailing rate crosses 100%, if it does before the renewal. */
   hitDay: string | null;
@@ -92,6 +106,17 @@ export type SlotSnapshot = {
    */
   staleSince: string | null;
   /**
+   * True when the provider has a daily series but refused to publish it.
+   *
+   * Vercel answers 402 on `/v1/report` for as long as the AI Gateway pool
+   * balance is negative, on every path. The balance endpoint still answers, so
+   * the row keeps an exact percentage and loses only its history — which used to
+   * mean the trend line vanished with nothing on screen to say why. Distinct from
+   * `daily.length <= 1` on its own: Codex and Antigravity publish no history at
+   * all, and their single point is permanent rather than a refusal.
+   */
+  historyRefused: boolean;
+  /**
    * What the user can do about a failure, when the source knows.
    *
    * A status says a slot is unreadable; it cannot say whether that means "install
@@ -127,6 +152,13 @@ export type Snapshot = {
 
 const CACHE_MS = 60_000;
 const RECENT_DAYS = 7;
+/**
+ * The fewest elapsed days a period average may be drawn from.
+ *
+ * See `periodRate`: one day is a single reading divided by one, and a month
+ * projected from it is contradicted as often as not.
+ */
+const MIN_PERIOD_DAYS = 2;
 
 /** `2026-12-06T14:22:07Z` → `2026-12-06`. */
 const dayOf = (instant: string): string | null => {
@@ -272,6 +304,38 @@ function recentRate(points: PercentPoint[]): number | null {
 }
 
 /**
+ * The period's own average pace, for when the trailing window is unavailable.
+ *
+ * `recentRate` needs two readings. Vercel's `/v1/report` is the only thing that
+ * supplies a second one, and it answers 402 for as long as the AI Gateway pool
+ * balance is negative — every path, including a single-day window. The balance
+ * endpoint still answers, so the row holds an exact percentage and an exact
+ * period and nothing to difference it against, and the dashed line vanished
+ * with no explanation on screen.
+ *
+ * `usedPercent / days elapsed` is arithmetic on two figures the provider did
+ * report: the pass said 94% is gone and the pass said the period began on the
+ * 20th. It is a slower signal than a seven-day rate — one early burst pulls it
+ * up all month, and a quiet week does not pull it back down — which is why it
+ * is labelled as a period average wherever it is drawn and never presented as
+ * the trailing rate. Wrong-but-explained beats a chart that silently loses a
+ * subscription's forecast.
+ *
+ * Null below two elapsed days: on the first day of a period every rate is one
+ * day of noise divided by one, and projecting a month from it would name a hit
+ * day that the second day routinely contradicts.
+ */
+function periodRate(
+  usedPercent: number,
+  start: string,
+  today: string,
+): number | null {
+  const elapsed = daysBetween(start, today);
+  if (elapsed < MIN_PERIOD_DAYS) return null;
+  return Math.max(0, usedPercent / elapsed);
+}
+
+/**
  * The last day the source's own series moved.
  *
  * Read from the provider's daily numbers, not from the drawn curve: the curve is
@@ -370,6 +434,7 @@ export function createCollector(options: {
       spentUsd: null,
       remainingUsd: null,
       ratePercentPerDay: null,
+      rateBasis: 'none',
       projectedPercent: null,
       hitDay: null,
       periodStart: period.start,
@@ -382,6 +447,7 @@ export function createCollector(options: {
       percentOfAllowance: true,
       lastSpendDay: null,
       staleSince: null,
+      historyRefused: false,
       hint,
     };
   }
@@ -477,7 +543,33 @@ export function createCollector(options: {
     const lastActive = lastSpendDay(measure);
     const endedEarly = lastActive !== null && lastActive < today;
 
-    const ratePercentPerDay = endedEarly ? null : recentRate(daily);
+    // Three rates, in order of how much they actually describe this period, and
+    // the row names the one it used because they are not interchangeable:
+    //
+    //   1. `recent` — the trailing seven days, the sharpest signal available.
+    //   2. `period` — the whole period's average, used only when the provider
+    //      refused to publish the history the trailing rate needs. Coarser, and
+    //      reported as such rather than passed off as a trailing rate.
+    //   3. none — a period too young to average, or spend that stopped early.
+    //
+    // Without step 2 a 402 from `/v1/report` silently removed the forecast from
+    // a subscription that still had a perfectly good balance reading, which is
+    // the state this whole path exists to get out of.
+    const trailing = endedEarly ? null : recentRate(daily);
+    // Only a provider that has a history, and was refused it, falls back to the
+    // period's average. A source that publishes no history at all keeps its
+    // single point: Codex and Antigravity have no period spend to average, and a
+    // line invented from "16% used, 24 days into a month" would be a rate their
+    // providers never published.
+    const periodAverage = trailing === null && !endedEarly && measure.historyRefused === true
+      ? periodRate(measure.usedPercent, window.start, today)
+      : null;
+    const ratePercentPerDay = trailing ?? periodAverage;
+    const rateBasis: RateBasis = trailing !== null
+      ? 'recent'
+      : periodAverage !== null
+        ? 'period'
+        : 'none';
     const daysLeft = Math.max(0, daysBetween(today, window.renewal) - 1);
     const projectedPercent = ratePercentPerDay === null
       ? measure.usedPercent
@@ -506,6 +598,7 @@ export function createCollector(options: {
       // only a percentage has not left zero dollars, it has left an unknown one.
       remainingUsd: spentUsd === null ? null : Math.max(0, slot.allowanceUsd - spentUsd),
       ratePercentPerDay,
+      rateBasis,
       projectedPercent,
       hitDay,
       periodStart: window.start,
@@ -524,6 +617,7 @@ export function createCollector(options: {
         && measure.lastActivity < window.start
         ? measure.lastActivity
         : null,
+      historyRefused: measure.historyRefused === true,
       // A slot that measured successfully has nothing to explain.
       hint: null,
     };

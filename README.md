@@ -64,10 +64,26 @@ happened in three days.
 
 ## The dashed line
 
-Each measured series is continued to its renewal as a straight dashed line, from the trailing
-rate over the last seven days to the figure the row calls "N% projected at renewal". It is the
-same arithmetic as that row by construction — the chart reads `projectedPercent` rather than
-recomputing it — so the line and the number under it cannot disagree.
+Each measured series is continued to its renewal as a straight dashed line to the figure the row
+calls "N% projected at renewal". It is the same arithmetic as that row by construction — the chart
+reads `projectedPercent` rather than recomputing it — so the line and the number under it cannot
+disagree.
+
+The rate behind it is the trailing seven days, except when the provider refuses to publish the
+daily history that rate needs. Vercel's `/v1/report` answers **402 insufficient_funds** on every
+path — including a single-day window — for as long as the AI Gateway pool balance is negative, so
+a Token Pass row can hold an exact balance and an exact period with no history at all. The report
+is the only source of a second reading for that slot, and when it refuses, the row falls back to
+the period's own average: `usedPercent / days elapsed`. Both figures came from the provider, so it
+is real arithmetic, but it is a slower signal — one early burst lifts it for the rest of the month
+and a quiet week does not bring it back down. Wherever a line is drawn from it, the row says
+`N%/day period average` and the chart caption says the same. Below two elapsed days nothing is
+claimed: one day is a single reading divided by one, and a month projected from it is contradicted
+as often as not.
+
+A period average is used only for a source that has a history and was refused it. Codex and
+Antigravity publish no history endpoint at all, so their single point is permanent and no rate is
+invented for them.
 
 It is drawn only where a rate exists. A single reading and a spend that stopped before today both
 report `ratePercentPerDay = null`, and each of those would become a *horizontal* line if drawn
@@ -255,7 +271,7 @@ limit was reached rather than forecast.
 | --- | --- |
 | The header count | How many readable subscriptions are over their limit or on pace to be before they reset. |
 | `Resets Nov 20` | The provider's reset, when it publishes one, else the configured day. |
-| `A single dot` | That slot has one reading so far, so there is no trend to draw yet. For Codex and Antigravity it is permanent, because neither provider publishes a history. |
+| `A single dot` | That slot has one reading so far, so there is no trend to draw yet. For Codex and Antigravity it is permanent, because neither provider publishes a history. For the Token Pass it means `/v1/report` refused, and the row prints the period average instead — see [the dashed line](#the-dashed-line). |
 | Filter buttons | `All subscriptions` or one slot at a time; only readable slots get a button. |
 
 A status is never a dash. `Off` is not tracked, `Not configured` needs a credential, `Unreadable`

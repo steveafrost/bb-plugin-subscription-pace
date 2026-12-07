@@ -55,7 +55,7 @@ day 3, so ranking by percent would mislead. Each row carries its own verdict.
 
 | Subscription | Source |
 | --- | --- |
-| Vercel Token Pass | The AI Gateway spend report, read with the key bb already holds |
+| Vercel Token Pass | The AI Gateway spend report, read with the key bb already holds. Its balance and reset answer even when `/v1/report` refuses with 402, so the row keeps a live percentage and falls back to the period's average pace instead of losing its forecast |
 | OpenCode Go | Its `/usage` endpoint, sampled hourly to build the trend it does not publish |
 | ChatGPT / Codex | BB's own Codex provider, which reads the plan's quota |
 | Antigravity (Gemini) | The `agy` CLI's own `/usage` report — a remaining fraction and a reset per window |

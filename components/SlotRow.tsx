@@ -49,6 +49,24 @@ function seriesNote(slot: SlotSnapshot): string | null {
 }
 
 /**
+ * Why a Token Pass row has no daily series, when it does not.
+ *
+ * The pass publishes one, so an empty series is never "this provider has no
+ * history" — it is `/v1/report` refusing to answer, which it does on every path
+ * while the AI Gateway pool balance is negative. That refusal used to be
+ * invisible: the trend line simply disappeared and nothing on screen said why.
+ * Naming it also names the fix, because the balance is the same key's billing
+ * and the row cannot top itself up.
+ */
+const refusedSeries = (slot: SlotSnapshot): string | null => (
+  slot.status === 'ok' && slot.source === 'vercel-gateway' && slot.daily.length <= 1
+    ? 'Vercel refused the daily report this time (it answers 402 while the AI Gateway '
+      + 'balance is negative), so this row has one reading and no trailing rate. The '
+      + 'line drawn is the period average.'
+    : null
+);
+
+/**
  * Whether the measured series stops short of today.
  *
  * Token Pass reports nothing after the credit is gone, so the last active day
@@ -200,13 +218,21 @@ export function SlotRow({ slot }: { slot: SlotSnapshot }) {
               {shortDate(slot.periodStart)}–{shortDate(slot.periodEnd)} measured ·{' '}
               {slot.ratePercentPerDay === null
                 ? 'no rate yet'
-                : `${slot.ratePercentPerDay.toFixed(1)}%/day`}
+                // A period average is labelled, always. It is slower than the
+                // trailing rate and swings less, so printing it in the same
+                // words would claim a precision this figure does not have.
+                : slot.rateBasis === 'period'
+                  ? `${slot.ratePercentPerDay.toFixed(1)}%/day period average`
+                  : `${slot.ratePercentPerDay.toFixed(1)}%/day`}
               {slot.projectedPercent === null
                 ? ''
                 : ` · ${percent(slot.projectedPercent)} projected at renewal`}
               {seriesNote(slot) === null ? '' : ` · ${seriesNote(slot)}`}
             </p>
           ) : null}
+          {refusedSeries(slot) === null ? null : (
+            <p className="mt-1 text-[11px] text-muted-foreground">{refusedSeries(slot)}</p>
+          )}
         </>
       )}
     </div>

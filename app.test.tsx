@@ -31,6 +31,7 @@ const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => 
   spentUsd: 77.64,
   remainingUsd: 2.36,
   ratePercentPerDay: 5,
+  rateBasis: 'recent',
   projectedPercent: 120,
   hitDay: null,
   periodStart: '2026-10-20',
@@ -44,6 +45,7 @@ const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => 
   windows: [],
   lastSpendDay: day(3),
   staleSince: null,
+  historyRefused: false,
   hint: null,
   ...over,
 });
@@ -77,6 +79,7 @@ const opencode = slot({
   spentUsd: null,
   remainingUsd: null,
   ratePercentPerDay: null,
+  rateBasis: 'none',
   projectedPercent: 17,
   periodStart: '2026-11-06',
   resetsAt: '2026-12-06T14:22:07Z',
@@ -166,6 +169,38 @@ describe('Subscription Pace panel', () => {
     // OpenCode's limit is a per-model figure the endpoint does not name, so the
     // plugin holds none and prints none.
     expect(view.getByText(/no dollar limit set/)).toBeTruthy();
+  });
+
+  it('marks a rate drawn from a period average, never as a trailing rate', async () => {
+    // The Token Pass shape while `/v1/report` answers 402: an exact balance, an
+    // exact period, and no history. The rate is real arithmetic and it earns a
+    // line, but it is the period's average rather than the last seven days, so
+    // the row says which one it printed.
+    const refused = slot({
+      index: 0,
+      usedPercent: 94.2,
+      rateBasis: 'period',
+      ratePercentPerDay: 4.5,
+      projectedPercent: 130,
+      historyRefused: true,
+      daily: [{ day: day(9), percent: 94.2 }],
+    });
+    const view = await renderPanel(snapshot([refused, opencode]));
+    expect(await view.findByText(/4\.5%\/day period average/)).toBeTruthy();
+    // And it says why, because the fix is a top-up rather than anything in this
+    // plugin: the same key's gateway balance is what refuses the report.
+    expect(view.getByText(/Vercel refused the daily report/)).toBeTruthy();
+  });
+
+  it('prints a trailing rate without calling it an average', async () => {
+    // `lastSpendDay` catches up to the period end, because the row hides this
+    // whole paragraph when spend stopped early — a quiet tail is not a rate.
+    const view = await renderPanel(snapshot([
+      slot({ index: 0, lastSpendDay: day(9) }),
+      opencode,
+    ]));
+    expect(await view.findByText(/5\.0%\/day/)).toBeTruthy();
+    expect(view.queryByText(/period average/)).toBeNull();
   });
 
   it('shows a derived spend, marked as derived, once the user supplies the limit', async () => {
@@ -315,6 +350,7 @@ describe('Subscription Pace panel', () => {
       spentUsd: null,
       remainingUsd: null,
       ratePercentPerDay: null,
+      rateBasis: 'none',
       projectedPercent: 40,
       windows: [
         { key: 'rolling', percent: 20, resetsAt: null },

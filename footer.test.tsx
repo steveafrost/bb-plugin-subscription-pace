@@ -31,6 +31,7 @@ const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => 
   spentUsd: 30,
   remainingUsd: 120,
   ratePercentPerDay: 1,
+  rateBasis: 'recent',
   projectedPercent: 28,
   hitDay: null,
   periodStart: '2026-11-20',
@@ -41,6 +42,7 @@ const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => 
   windows: [],
   lastSpendDay: day(6),
   staleSince: null,
+  historyRefused: false,
   hint: null,
   ...over,
 });

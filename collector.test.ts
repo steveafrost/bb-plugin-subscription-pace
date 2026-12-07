@@ -281,6 +281,91 @@ describe('Vercel Token Pass', () => {
     expect(vercel.usedPercent).toBeLessThan(100);
   });
 
+  it('projects from the period average when the report is refused', async () => {
+    // THE REFUSED-REPORT CASE. `/v1/report` answers 402 on every path while the
+    // AI Gateway pool balance is negative — the live state on 2026-12-07 — so the
+    // row had one point, `ratePercentPerDay` was null, and the dashed trend line
+    // silently disappeared with nothing on screen saying why. The pass still
+    // answers exactly, so its period average is real arithmetic on two figures
+    // the provider did publish: 94% used, 18 days into a period that began Nov 20.
+    const snapshot = await collector(router({
+      credits: () => creditsWithPass({
+        balance: -0.22, totalUsed: 238, passRemaining: 8.69,
+        resetsAt: '2026-11-20T08:00:00.000Z',
+      }),
+      report: () => json({ error: { type: 'insufficient_funds' } }, 402),
+    })).measure(readSlots(slotValues({ slot1Allowance: 150, slot1RenewalDay: 20 })), keys);
+    const vercel = snapshot.slots[0]!;
+    expect(vercel.status).toBe('ok');
+    expect(vercel.usedPercent).toBeCloseTo(94.207, 2);
+    // The series is still one point: the average is not a history, and the chart
+    // must keep drawing a marker rather than a curve it cannot justify.
+    expect(vercel.daily).toHaveLength(1);
+    expect(vercel.historyRefused).toBe(true);
+    // The period began 2026-10-20, so 21 days have elapsed: 4.49%/day.
+    expect(vercel.rateBasis).toBe('period');
+    expect(vercel.ratePercentPerDay).toBeCloseTo(94.207 / 21, 2);
+    // The old code reported null here and drew no line at all, which is the
+    // assertion that pins this fix.
+    expect(vercel.ratePercentPerDay).not.toBeNull();
+    // A forecast from it outruns the allowance, so a hit day is named.
+    expect(vercel.projectedPercent).toBeGreaterThan(100);
+    expect(vercel.hitDay).not.toBeNull();
+  });
+
+  it('does not blame the gateway balance for a report that failed another way', async () => {
+    // A 500 loses the history just as completely as a 402, but the row prints
+    // "top up the AI Gateway balance" beside it and that fix is wrong here. The
+    // refusal flag is what the row keys that sentence on, so it stays false.
+    const snapshot = await collector(router({
+      credits: () => creditsWithPass({
+        balance: 5, totalUsed: 100, passRemaining: 40,
+        resetsAt: '2026-11-20T08:00:00.000Z',
+      }),
+      report: () => json({ error: 'internal' }, 500),
+    })).measure(readSlots(slotValues({ slot1Allowance: 150 })), keys);
+    const vercel = snapshot.slots[0]!;
+    expect(vercel.status).toBe('ok');
+    expect(vercel.historyRefused).toBe(false);
+    expect(vercel.rateBasis).toBe('none');
+    expect(vercel.ratePercentPerDay).toBeNull();
+  });
+
+  it('prefers the trailing rate whenever the report does answer', async () => {
+    // The period average is the fallback, never the first choice: a seven-day
+    // slope reacts to a burst last week, and averaging the whole period does not.
+    const snapshot = await collector(router({
+      credits: () => creditsWithPass({
+        balance: 1, totalUsed: 100, passRemaining: 30,
+        resetsAt: '2026-11-20T08:00:00.000Z',
+      }),
+      report: () => report([
+        { day: '2026-10-25', usd: 50 },
+        { day: '2026-11-09', usd: 8 },
+      ]),
+    })).measure(readSlots(slotValues({ slot1Allowance: 150 })), keys);
+    const vercel = snapshot.slots[0]!;
+    expect(vercel.historyRefused).toBe(false);
+    expect(vercel.rateBasis).toBe('recent');
+    expect(vercel.daily.length).toBeGreaterThan(1);
+  });
+
+  it('claims no rate when a provider publishes no history at all', async () => {
+    // Codex and Antigravity never publish a daily series, so their single point
+    // is permanent rather than a refusal. Inventing a period average from "28%
+    // of a month, 24 days in" would state a rate the provider never published.
+    const snapshot = await collector(router({})).measure(
+      readSlots(slotValues({ slot3Kind: 'codex' })),
+      { ...keys, codex: { status: 'ok', planLabel: null, windows: [WEEKLY_AT_28] } },
+    );
+    const codex = snapshot.slots[2]!;
+    expect(codex.status).toBe('ok');
+    expect(codex.daily).toHaveLength(1);
+    expect(codex.historyRefused).toBe(false);
+    expect(codex.rateBasis).toBe('none');
+    expect(codex.ratePercentPerDay).toBeNull();
+  });
+
   it('takes the pass reset as the period boundary when the endpoint sends one', async () => {
     // The configured renewal day is 20 by default, and the live reset agrees with
     // it here — so the assertion is on the instants that disagree, where only

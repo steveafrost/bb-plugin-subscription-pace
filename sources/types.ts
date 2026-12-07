@@ -79,6 +79,19 @@ export type Measure = {
    * a per-model limit this plugin cannot read.
    */
   samples?: { day: string; percent: number }[];
+  /**
+   * True when a daily series exists but was refused this time.
+   *
+   * Not the same claim as an empty `daily`. Codex and Antigravity publish no
+   * history at all, so their single point is permanent and the row says so.
+   * Vercel does publish one, and `/v1/report` answers 402 for as long as the AI
+   * Gateway pool balance is negative — every path, including a single-day
+   * window. The balance endpoint still answers, so the row keeps an exact
+   * percentage and an exact period while the series that would have drawn the
+   * trend is missing. That is a refusal, not an absence, and only the source can
+   * tell the two apart.
+   */
+  historyRefused?: boolean;
 };
 
 export type SourceResult =

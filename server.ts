@@ -36,6 +36,9 @@ const slotSchema = z.object({
   spentUsd: z.number().finite().nonnegative().nullable(),
   remainingUsd: z.number().finite().nonnegative().nullable(),
   ratePercentPerDay: z.number().finite().nonnegative().nullable(),
+  // Declared or the RPC strips it, and the row then cannot say whether the rate
+  // beside it is a trailing slope or a whole-period average.
+  rateBasis: z.enum(['recent', 'period', 'none']),
   projectedPercent: z.number().finite().nullable(),
   hitDay: daySchema.nullable(),
   periodStart: daySchema,
@@ -50,6 +53,10 @@ const slotSchema = z.object({
   })),
   lastSpendDay: daySchema.nullable(),
   staleSince: daySchema.nullable(),
+  // Declared or the RPC strips it, and the chart then cannot say why a slot has
+  // no daily series: a refused report and a source that publishes no history are
+  // different facts with different fixes.
+  historyRefused: z.boolean(),
   // Declared or the RPC strips it: a hint the collector produces but the schema
   // omits would vanish between server and UI with no error anywhere.
   hint: z.string().nullable(),

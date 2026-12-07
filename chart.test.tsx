@@ -24,6 +24,7 @@ const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => 
   spentUsd: 32,
   remainingUsd: 48,
   ratePercentPerDay: 2,
+  rateBasis: 'recent',
   projectedPercent: 60,
   hitDay: null,
   periodStart: '2026-10-20',
@@ -39,6 +40,7 @@ const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => 
   percentOfAllowance: true,
   lastSpendDay: '2026-11-09',
   staleSince: null,
+  historyRefused: false,
   hint: null,
   ...over,
 });
@@ -270,7 +272,7 @@ describe('CombinedChart trend line', () => {
     // A flat dashed line would say the allowance is being consumed at zero, which
     // is a different claim from "this cannot be projected": a single reading, a
     // quiet tail and a carried-over figure all arrive here.
-    render(<CombinedChart slots={[slot({ index: 0, ratePercentPerDay: null })]} />);
+    render(<CombinedChart slots={[slot({ index: 0, ratePercentPerDay: null, rateBasis: 'none' })]} />);
 
     expect(dashed()).toEqual([]);
     expect(drawn().some(text => text.includes('→'))).toBe(false);
@@ -283,7 +285,7 @@ describe('CombinedChart trend line', () => {
     render(<CombinedChart slots={[
       slot({ index: 0 }),
       slot({
-        index: 1, label: 'OpenCode Go', ratePercentPerDay: null,
+        index: 1, label: 'OpenCode Go', ratePercentPerDay: null, rateBasis: 'none',
         daily: [{ day: '2026-11-09', percent: 25 }],
       }),
     ]} />);
@@ -297,10 +299,45 @@ describe('CombinedChart trend line', () => {
     // false about a slot whose line is right there on the chart.
     render(<CombinedChart slots={[
       slot({ index: 0 }),
-      slot({ index: 1, label: 'OpenCode Go', ratePercentPerDay: null }),
+      slot({ index: 1, label: 'OpenCode Go', ratePercentPerDay: null, rateBasis: 'none' }),
     ]} />);
 
     expect(screen.getByText(/OpenCode Go stopped spending before today/)).toBeTruthy();
+  });
+
+  it('draws the line a period average earns, and says it is an average', () => {
+    // The line came back, but it is a weaker claim than a trailing rate: one
+    // early burst lifts a period average all month and a quiet week does not
+    // bring it back down. It is drawn — a lost forecast is worse — and the
+    // caption does not call it a trailing rate.
+    render(<CombinedChart slots={[slot({
+      index: 0,
+      rateBasis: 'period',
+      ratePercentPerDay: 4.5,
+      projectedPercent: 130,
+      historyRefused: true,
+    })]} />);
+
+    expect(dashed()).toHaveLength(1);
+    expect(drawn()).toContain('Vercel Token Pass → 130%');
+    expect(screen.getByText(/that pace is the period average/)).toBeTruthy();
+    expect(screen.queryByText(/trailing rate/)).toBeNull();
+  });
+
+  it('separates a refused report from a provider that publishes none', () => {
+    // Both arrive as one reading, and the fix differs: one is a 402 from Vercel
+    // that clears when the gateway balance does, the other is a provider with no
+    // history endpoint that will never draw a curve. Telling a Vercel user that
+    // Vercel has no daily series would be false.
+    render(<CombinedChart slots={[
+      slot({ index: 0 }),
+      slot({
+        index: 1, label: 'Codex', ratePercentPerDay: null, rateBasis: 'none',
+        daily: [{ day: '2026-11-09', percent: 16 }],
+      }),
+    ]} />);
+
+    expect(screen.getByText(/Codex has one reading/)).toBeTruthy();
   });
 
   it('separates two labels that land within a few percent of each other', () => {

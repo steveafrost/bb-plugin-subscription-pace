@@ -111,13 +111,28 @@ async function readCredits(
   };
 }
 
+/**
+ * The report's daily rows, and whether the endpoint refused to answer.
+ *
+ * The two are different facts with the same shape. A report that answered with
+ * no rows in the window is a period with no spend in it; a report that answered
+ * 402 is Vercel declining to publish the series at all, which it does on every
+ * path while the gateway pool balance is negative. Both used to collapse to an
+ * empty array, so the source could not tell the row which one it had, and the
+ * trend line disappeared with no explanation anywhere in the UI.
+ *
+ * Only 402 sets `refused`. A 500 or a 404 loses the history just as completely,
+ * but the row prints the 402 explanation beside it and the fix it names — top up
+ * the gateway balance — is wrong for either. Every other failure is a report that
+ * could not be read this time, which is a transient the next refresh may clear.
+ */
 async function readReport(
   key: string,
   start: string,
   end: string,
   request: typeof fetch,
   signal?: AbortSignal,
-): Promise<DayTotal[]> {
+): Promise<{ days: DayTotal[]; refused: boolean }> {
   const url = `${GATEWAY}/report?start_date=${start}&end_date=${end}`
     + '&group_by=day&provider=token-pass';
   const response = await request(url, {
@@ -125,8 +140,10 @@ async function readReport(
     redirect: 'error',
     signal,
   });
-  if (classifyGateway(response.status) !== 'ok') return [];
-  return parseReportDays(await response.json());
+  if (classifyGateway(response.status) !== 'ok') {
+    return { days: [], refused: response.status === 402 };
+  }
+  return { days: parseReportDays(await response.json()), refused: false };
 }
 
 export async function readVercelSpend(
@@ -146,12 +163,14 @@ export async function readVercelSpend(
     if ('ok' in credits) return credits;
 
     // The report supplies the shape of the curve and nothing else. It is asked
-    // for regardless of which total wins below, and it returns nothing at all
-    // while the gateway balance is negative — 402 on every path, including the
-    // one that never reads a model. A source that treated that as a failed read
-    // would blank a row whose balance was answered perfectly well.
-    const daily = await readReport(key, args.start, args.end, request, signal);
-    const measured = daily.length > 0 ? daily : [];
+    // for regardless of which total wins below, and it is refused outright while
+    // the gateway balance is negative — 402 on every path, including the one that
+    // never reads a model. A source that treated that as a failed read would
+    // blank a row whose balance was answered perfectly well, so the refusal is
+    // carried on the measure instead and the collector falls back to the period's
+    // average pace.
+    const reportResult = await readReport(key, args.start, args.end, request, signal);
+    const measured = reportResult.days;
     const reported = measured.reduce((sum, entry) => sum + entry.usd, 0);
 
     // Three sources of truth, in order of how much they actually describe the
@@ -192,6 +211,11 @@ export async function readVercelSpend(
       resetsAt: credits.passResetsAt,
       lastActivity,
       windows: [],
+      // A refused series is reported so the row can say why no trend is drawn.
+      // An empty series that was never refused is not the same fact: it is a
+      // period the provider measured and found no spend in, and the collector
+      // already reports that as a single point at today.
+      historyRefused: reportResult.refused,
     };
     return { ok: true, measure };
   } catch {

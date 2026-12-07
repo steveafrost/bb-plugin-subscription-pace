@@ -23,6 +23,7 @@ const slot: SlotSnapshot = {
   spentUsd: 77.64,
   remainingUsd: 2.36,
   ratePercentPerDay: 5,
+  rateBasis: 'recent',
   projectedPercent: 120,
   hitDay: null,
   periodStart: '2026-10-20',
@@ -33,6 +34,7 @@ const slot: SlotSnapshot = {
   windows: [{ key: 'monthly', percent: 97, resetsAt: null }],
   lastSpendDay: '2026-11-03',
   staleSince: '2026-05-11',
+  historyRefused: false,
   hint: null,
 };
 
