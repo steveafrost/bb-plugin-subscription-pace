@@ -236,6 +236,9 @@ describe('the pace strip', () => {
     // The footer is still there, hidden, and now holding the strip rather than
     // sitting above it.
     expect(sidebar.querySelector('[data-sidebar="footer"]')).not.toBeNull();
+    // The row is a flex container, so the portal root has to fill it explicitly
+    // or the strip draws itself at content width inside a much wider sidebar.
+    expect(root?.style.width).toBe('100%');
   });
 
   it('omits an untracked slot entirely', async () => {

@@ -429,6 +429,12 @@ function Strip({ snapshot, failed }: { snapshot: Snapshot | null; failed: boolea
  * portal leaves the subtree bb scoped this plugin's stylesheet to. Without them
  * every class on the strip is inert and the widget degrades to unstyled text, so
  * they are required rather than decorative.
+ *
+ * Its width is inline for two reasons. The row it joins is a flex container, so
+ * a plain div shrinks to its content there and the strip drew itself at 182px
+ * inside a 267px sidebar. And the scope attributes are matched as ancestors, so
+ * a utility class on this element would not apply to the element itself — the
+ * one case where a class cannot be used is the node that carries the attribute.
  */
 export function PaceStrip() {
   const { host, visible } = useSidebarHost();
@@ -437,7 +443,7 @@ export function PaceStrip() {
 
   if (host === null || !visible) return null;
   return createPortal(
-    <div data-subscription-pace-strip="" {...scopeProps}>
+    <div data-subscription-pace-strip="" style={{ width: '100%' }} {...scopeProps}>
       <Strip snapshot={snapshot} failed={failed} />
     </div>,
     host,
