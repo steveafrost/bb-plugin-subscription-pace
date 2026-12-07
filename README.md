@@ -16,14 +16,22 @@ meant knowing which of ten kinds you had before you saw a single number. A kind 
 if picking it produces a percentage with nothing entered. A subscription that is not listed is not
 tracked, and the plugin says so rather than asking you to keep it up to date by hand.
 
-## The sidebar footer
+## The sidebar strip
 
-A footer item in BB's sidebar shows one **ring per readable subscription** and the
-percentage of that allowance still left. The arc is the remaining share, so a full
-ring is an untouched allowance and an empty one is a spent one — the same
-convention as the Fireworks and Token Pass widgets this follows, and the reason it
-is not the other way round: filling with spend draws a rarely used subscription
-as an almost-empty circle, which at this size reads as a broken icon.
+A strip at the bottom of BB's sidebar shows one **ring per readable
+subscription** and the percentage of that allowance still left. It is always on
+screen: an app overlay, not a footer item you have to open. Clicking it opens the
+panel.
+
+The arc is the remaining share, so a full ring is an untouched allowance and an
+empty one is a spent one — the same convention as the Fireworks and Token Pass
+widgets this follows, and the reason it is not the other way round: filling with
+spend draws a rarely used subscription as an almost-empty circle, which at this
+size reads as a broken icon.
+
+It re-reads every thirty minutes, and immediately when you come back to a window
+that has been hidden. Figures are not live to the second, and the strip does not
+claim to be: the panel's Refresh button is how you ask for a measurement now.
 
 Amber marks a subscription that is over its limit or on course to be before it
 resets — the same test the panel's header counts with — so the ring that goes
@@ -36,6 +44,16 @@ four glancing lines into a small table. And it **never draws a ring for a
 subscription it could not read** — an empty ring means "spent", which would be the
 one lie this widget could tell — so anything unreadable is named in a line beneath
 instead, and an untracked slot is left out entirely.
+
+### The footer row it replaces
+
+BB's own footer row — the Settings, mobile-app and report-bug buttons and the
+other plugins' footer icons — is hidden while this plugin is installed, because
+two bottom bars do not fit in one sidebar column. It was a deliberate trade, and
+it has a cost worth knowing: those buttons are not in the sidebar any more.
+Settings and every plugin panel stay reachable from the command palette. Turning
+this plugin off restores the row, because the hiding is a content script and BB
+runs its disposer when the plugin stops.
 
 ## The one axis: percent of allowance
 

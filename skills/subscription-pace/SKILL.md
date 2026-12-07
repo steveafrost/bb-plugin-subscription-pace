@@ -36,17 +36,25 @@ an unknown rate; the caption names those slots and why.
 Filter buttons switch between `All subscriptions` and one slot. Only readable slots get a
 button.
 
-## The sidebar footer
+## The sidebar strip
 
-BB's sidebar shows one ring per readable subscription, filled with the share that
+A strip at the bottom of BB's sidebar, always visible (an app overlay, not a
+disclosure), shows one ring per readable subscription, filled with the share that
 is **left**, plus that percentage — no reset date, no dollars, no verdict. Amber
 means over the limit or forecast to be before it resets; otherwise the ring keeps
 its chart colour. When asked how much is left without opening the panel, this is
-the answer: quote the percentage it shows, and open the panel for anything more.
+the answer: quote the percentage it shows, and open the panel — click the strip —
+for anything more. It re-reads every thirty minutes, so a figure can be up to half
+an hour old; say so if freshness matters.
 
-A subscription that could not be read is **named** under the rings ("No reading:
-…"), never drawn as an empty ring — an empty ring means spent. Untracked slots are
-omitted entirely; they are not broken subscriptions.
+A subscription that could not be read is **named** under the rings ("No
+reading: …"), never drawn as an empty ring — an empty ring means spent. Untracked
+slots are omitted entirely; they are not broken subscriptions.
+
+BB's own sidebar footer row is hidden while this plugin is installed, so the
+Settings, mobile-app and report-bug buttons are not in the sidebar. Point at the
+command palette for Settings, and at the plugin's own panel for this plugin. If
+another plugin's footer icon seems missing, this is why.
 
 ## The five slots
 

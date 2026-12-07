@@ -1,0 +1,393 @@
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useBbNavigate, useRpc, useSettings } from '@get-bb/plugin-sdk/app';
+import type { rpcContract } from '../server.js';
+import type { SlotSnapshot, Snapshot } from '../collector.js';
+import { seriesColor } from '../lib/series.js';
+
+/**
+ * The always-on pace strip: one ring per readable subscription, and almost no
+ * words.
+ *
+ * This used to be a sidebar-footer disclosure, which meant two clicks before
+ * the only fact it carries was visible — and bb keeps one disclosure open
+ * across every plugin, so opening anything else closed it. It is an app overlay
+ * now, so bb mounts it once per window outside the route layout and it stays put
+ * across navigation, and a content script hides bb's own footer row, which frees
+ * the space it occupies.
+ *
+ * The cost of hiding that row was accepted deliberately: the Settings, mobile
+ * app and bug-report buttons and the other plugins' footer icons go with it.
+ * They remain reachable from the command palette and the plugin panels.
+ *
+ * The panel already carries every number a row can justify — dollars, the
+ * projected hit day, the nested windows, the period dates — and repeating any of
+ * it here would make this a second dashboard that has to be read rather than
+ * seen. So a ring carries one fact: how much of that subscription's allowance is
+ * **left**. The percentage beside it is the same fact as a number, for the
+ * reader who wants to be sure of an arc.
+ *
+ * **The arc is the remaining share**, as in the Fireworks and Token Pass widgets
+ * this follows: a full ring is an untouched allowance, an empty one is a spent
+ * one. The opposite convention — filling as spend accumulates — would leave a
+ * rarely used subscription drawn as an almost-empty circle, which at this size
+ * reads as a broken icon rather than as good news.
+ *
+ * A subscription that cannot be read is listed by name rather than drawn: an
+ * empty ring means "spent", and saying that about a source that failed is the
+ * one lie this widget could tell.
+ */
+
+/**
+ * How often the strip re-reads.
+ *
+ * Thirty minutes, matching what the widget promises a reader: recent figures
+ * without asking. The collector's own 60-second cache means a poll after this
+ * gap is always a fresh measurement, and two windows polling near each other
+ * share one, so this costs no extra provider round trips. A poll while the
+ * window is hidden is skipped — nobody is reading it, and waking a machine to
+ * measure spend is spend.
+ */
+const REFRESH_MS = 30 * 60 * 1000;
+
+/**
+ * Below this the sidebar is a rail: one column of icons, with no room for a
+ * name, a ring and a percentage. The strip hides rather than squashing, and the
+ * rail's own glyph still opens the panel.
+ */
+const MIN_WIDTH = 180;
+
+/**
+ * How often to confirm the strip is portalled into the column bb is showing.
+ *
+ * bb swaps the whole panel — desktop panel, mobile drawer, and a remount on some
+ * navigation changes — so a portal into the old node would render into a
+ * detached tree and simply disappear. React cannot tell us that, and a
+ * MutationObserver over the whole body would wake on every streamed token, so
+ * this is one cheap lookup every two seconds instead.
+ */
+const HOST_CHECK_MS = 2000;
+
+/** Ring geometry, in the SVG's own units, so the stroke scales with the size. */
+const VIEW = 96;
+const RADIUS = 40;
+const STROKE = 14;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+
+/**
+ * The sidebar's inner column, which is where the strip belongs.
+ *
+ * bb renders a desktop panel and a mobile drawer from the same component, and a
+ * closed one stays in the tree: the off-canvas desktop panel keeps its width but
+ * is moved off the left edge, and a closed drawer is zero-width. Picking the
+ * first match would therefore portal into a panel nobody can see, so the best
+ * candidate is chosen by geometry — on screen and wide enough first, then wide
+ * enough, then anything, so that the strip's own visibility test decides rather
+ * than a hidden node winning the lookup.
+ */
+function findSidebarBody(): HTMLElement | null {
+  const candidates = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-sidebar="sidebar"]'),
+  );
+  const usable = (element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    return { wide: rect.width >= MIN_WIDTH, onScreen: rect.left + rect.width > 0 };
+  };
+  let wideOnly: HTMLElement | null = null;
+  for (const candidate of candidates) {
+    const { wide, onScreen } = usable(candidate);
+    if (wide && onScreen) return candidate;
+    if (wide) wideOnly ??= candidate;
+  }
+  return wideOnly ?? candidates[0] ?? null;
+}
+
+/**
+ * Where to render, and whether the sidebar is wide enough to render into.
+ *
+ * A portal into the sidebar's own DOM rather than a fixed-position box measured
+ * against it: bb already lays that column out as a flex column, so placing the
+ * strip at the end of it puts the strip at the bottom and shrinks the thread list
+ * by exactly the strip's height with no arithmetic, no viewport-relative
+ * offsets, and nothing to recalculate on resize or on the framed window chrome.
+ * The one thing CSS cannot decide is whether the column is wide enough to be
+ * worth drawing in, which is what the observer reads.
+ */
+function useSidebarHost(): { host: HTMLElement | null; visible: boolean } {
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    let attempts = 0;
+    let retry: number | null = null;
+    let check: number | null = null;
+    let observer: ResizeObserver | null = null;
+    let disposed = false;
+
+    const measure = (element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      // A rail is too narrow for a row, and an off-canvas panel is off-screen.
+      const wide = rect.width >= MIN_WIDTH;
+      const onScreen = rect.left + rect.width > 0;
+      setVisible(wide && onScreen);
+    };
+
+    const attach = () => {
+      if (disposed) return;
+      const body = findSidebarBody();
+      if (body === null) {
+        // bb paints the sidebar in the same pass as its overlays, but a plugin
+        // frontend reload can land first. Forty quarter-seconds covers either
+        // and stops on its own.
+        if (attempts++ < 40) retry = window.setTimeout(attach, 250);
+        return;
+      }
+      setHost(body);
+      measure(body);
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(() => measure(body));
+        observer.observe(body);
+      }
+    };
+
+    const reattachIfDetached = () => {
+      if (disposed) return;
+      const body = findSidebarBody();
+      if (body === null) return;
+      if (body !== host) {
+        // Disconnect first: the observer being replaced must not keep the old
+        // node alive or report into a stale closure.
+        observer?.disconnect();
+        observer = null;
+        setHost(current => (current === body ? current : body));
+        measure(body);
+        if (typeof ResizeObserver !== 'undefined') {
+          observer = new ResizeObserver(() => measure(body));
+          observer.observe(body);
+        }
+        return;
+      }
+      measure(body);
+    };
+
+    attach();
+    check = window.setInterval(reattachIfDetached, HOST_CHECK_MS);
+    return () => {
+      disposed = true;
+      if (retry !== null) window.clearTimeout(retry);
+      if (check !== null) window.clearInterval(check);
+      observer?.disconnect();
+    };
+  }, [host]);
+
+  return { host, visible };
+}
+
+/**
+ * The snapshot, refreshed every half hour.
+ *
+ * Every read asks with `refresh: false`, which lands on the collector's cache
+ * whenever anything else has just filled it, and the server's own 60-second
+ * window bounds the rest. A poll this far apart is always past that window, so it
+ * measures again without needing to demand a refresh — and demanding one would
+ * make two open windows take turns bypassing a cache that exists to keep the
+ * providers from being asked twice.
+ */
+function useSnapshot() {
+  const rpc = useRpc<typeof rpcContract>();
+  const settings = useSettings();
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [failed, setFailed] = useState(false);
+  // Secrets are readable only on the server, so any change to the visible values
+  // is enough to justify refetching rather than diffing each setting.
+  const settingsKey = JSON.stringify(settings.values ?? {});
+
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    const load = () => {
+      if (document.visibilityState === 'hidden') return;
+      rpc.call('getSnapshot', { refresh: false })
+        .then(result => {
+          if (!active) return;
+          setSnapshot(result as Snapshot);
+          setFailed(false);
+        })
+        .catch(() => { if (active) setFailed(true); });
+    };
+    load();
+    const timer = window.setInterval(load, REFRESH_MS);
+    // Coming back to a window that has been open for hours should not wait for
+    // the next tick to say something current.
+    document.addEventListener('visibilitychange', load);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', load);
+    };
+  }, [rpc, settingsKey]);
+
+  return { snapshot, failed };
+}
+
+/**
+ * Whether the row is in trouble: over the limit, or forecast to be before the
+ * reset. The same test the panel's header counts with, so the ring that goes
+ * amber and the number that says "needs attention" always agree.
+ */
+const inTrouble = (slot: SlotSnapshot): boolean =>
+  slot.usedPercent !== null && (slot.usedPercent >= 100 || slot.hitDay !== null);
+
+/**
+ * One subscription's ring.
+ *
+ * `usedPercent` is a share of that subscription's own allowance, which is the
+ * unit the whole plugin works in — so a ring three-quarters full means the same
+ * thing beside Vercel's $150 pass and beside OpenCode's per-model limit, and
+ * comparing two rings is comparing two answers to the same question.
+ */
+function Ring({ slot }: { slot: SlotSnapshot }) {
+  const used = Math.max(0, Math.min(100, slot.usedPercent ?? 0));
+  const remaining = 100 - used;
+  const warn = inTrouble(slot);
+  // A slot in trouble is amber whatever colour its line has in the chart: the
+  // one thing worth spotting at a glance has to beat the series palette.
+  const color = warn ? 'var(--warning)' : seriesColor(slot.index);
+  const arc = remaining / 100;
+  return (
+    <svg
+      width={16}
+      height={16}
+      viewBox={`0 0 ${VIEW} ${VIEW}`}
+      aria-hidden
+      style={{ display: 'block', flexShrink: 0 }}
+    >
+      {/* The track is always drawn, so a spent ring still reads as a ring. */}
+      <circle
+        cx={VIEW / 2}
+        cy={VIEW / 2}
+        r={RADIUS}
+        fill="none"
+        stroke="currentColor"
+        strokeOpacity={0.18}
+        strokeWidth={STROKE}
+      />
+      {arc > 0 ? (
+        <circle
+          cx={VIEW / 2}
+          cy={VIEW / 2}
+          r={RADIUS}
+          fill="none"
+          stroke={color}
+          strokeWidth={STROKE}
+          // A rounded cap on a zero-length arc paints a dot that reads as a tiny
+          // amount left, so nothing is drawn at all when there is none.
+          strokeLinecap={arc >= 1 ? 'butt' : 'round'}
+          transform={`rotate(-90 ${VIEW / 2} ${VIEW / 2})`}
+          strokeDasharray={`${CIRCUMFERENCE * arc} ${CIRCUMFERENCE}`}
+        />
+      ) : null}
+    </svg>
+  );
+}
+
+/**
+ * One line: ring, name, and what is left of that allowance.
+ *
+ * The reset date is deliberately absent. It is a second fact per row and it
+ * turns four glanceable lines into a small table, which is the panel's job — and
+ * the two rings it would most help compare are the two the panel's rows already
+ * put side by side.
+ */
+function Row({ slot }: { slot: SlotSnapshot }) {
+  const warn = inTrouble(slot);
+  const remaining = Math.max(0, 100 - (slot.usedPercent ?? 0));
+  return (
+    <span className="flex items-center gap-1.5 text-[11px] leading-tight">
+      <Ring slot={slot} />
+      <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--muted-foreground)' }}>
+        {slot.label}
+      </span>
+      <span
+        className="shrink-0 tabular-nums font-medium"
+        // Amber only where there is a problem, so a strip with one subscription
+        // in trouble still points at that one.
+        style={{ color: warn ? 'var(--warning-text)' : 'var(--foreground)' }}
+      >
+        {`${remaining.toFixed(0)}% left`}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * The strip itself.
+ *
+ * It is one button because the footer item that used to open the panel is gone
+ * with the row this replaced, and a widget that reports a number with no way to
+ * ask about it is a dead end. Every row goes to the same panel.
+ */
+function Strip({ snapshot, failed }: { snapshot: Snapshot | null; failed: boolean }) {
+  const navigate = useBbNavigate();
+  const readable = (snapshot?.slots ?? []).filter(slot => slot.status === 'ok');
+  // Named, not drawn: a tracked subscription with no reading must not vanish, or
+  // the strip would disagree with the panel about what is being tracked.
+  const unreadable = (snapshot?.slots ?? [])
+    .filter(slot => slot.status !== 'ok' && slot.status !== 'disabled')
+    .map(slot => slot.label);
+
+  const notice = failed
+    ? 'Subscription Pace could not read its state.'
+    : snapshot === null
+      // Nothing tracked is not an error and has no ring to draw. Setup lives in
+      // the panel; repeating it here would be the second dashboard this avoids,
+      // and a strip that renders nothing at all reads as a broken plugin.
+      ? 'Reading subscriptions…'
+      : readable.length === 0 && unreadable.length === 0
+        ? 'No subscription tracked'
+        : null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => navigate.toPluginPanel('subscription-pace')}
+      // No aria-label: the point of the label here would be "open the panel",
+      // and naming it that way would hide the one thing the widget says — the
+      // subscription names and what is left of each.
+      className="mx-2 mb-2 flex w-[calc(100%-1rem)] shrink-0 flex-col gap-1 rounded-lg border border-border bg-background/60 px-2 py-1.5 text-left"
+    >
+      {notice !== null ? (
+        <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
+          {notice}
+        </span>
+      ) : (
+        readable.map(slot => <Row key={slot.index} slot={slot} />)
+      )}
+      {notice === null && unreadable.length > 0 ? (
+        <span className="text-[10px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
+          {`No reading: ${unreadable.join(', ')}`}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+/**
+ * The overlay entry point bb mounts.
+ *
+ * Renders into the sidebar column, not the page: the host's overlay container
+ * offers no chrome or position of its own, and the sidebar is the place the
+ * reader expects a level to be, beside the threads it belongs to.
+ */
+export function PaceStrip() {
+  const { host, visible } = useSidebarHost();
+  const { snapshot, failed } = useSnapshot();
+
+  if (host === null || !visible) return null;
+  return createPortal(
+    <div data-subscription-pace-strip="">
+      <Strip snapshot={snapshot} failed={failed} />
+    </div>,
+    host,
+  );
+}

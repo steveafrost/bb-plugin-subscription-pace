@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+import { act, cleanup } from '@testing-library/react';
+import { loadPluginApp, mountPluginContentScripts, renderSlot } from '@get-bb/plugin-sdk/testing/app';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SlotSnapshot, Snapshot } from './collector.js';
+
+/**
+ * The pace strip, rendered the way bb renders it — through the real
+ * registration, not by mounting `PaceStrip` directly, so the test fails if the
+ * registration is dropped rather than if the component merely stops being used.
+ *
+ * What it has to get right is narrower than the panel's: a ring for every
+ * readable subscription, the remaining share of each, and no invented reading
+ * for one that could not be read. Everything else belongs in the panel.
+ *
+ * The strip portals into the sidebar, so each test builds the one piece of
+ * sidebar markup it relies on: the inner column bb renders its own children
+ * into. Measuring is stubbed because jsdom has no layout — `getBoundingClientRect`
+ * returns zeros — and the strip hides itself under 180px rather than trying to
+ * draw a name and a percentage into a rail.
+ */
+
+const WIDTH = 260;
+
+let sidebar: HTMLDivElement;
+
+beforeEach(() => {
+  sidebar = document.createElement('div');
+  sidebar.dataset.sidebar = 'sidebar';
+  sidebar.getBoundingClientRect = () =>
+    ({ left: 0, width: WIDTH, height: 800, top: 0, bottom: 800, right: WIDTH, x: 0, y: 0,
+      toJSON: () => ({}) }) as DOMRect;
+  document.body.appendChild(sidebar);
+});
+
+afterEach(() => {
+  cleanup();
+  sidebar.remove();
+  vi.useRealTimers();
+});
+
+const day = (n: number) => `2026-12-${String(n).padStart(2, '0')}`;
+
+const slot = (over: Partial<SlotSnapshot> & { index: number }): SlotSnapshot => ({
+  kind: 'vercel-token-pass',
+  label: 'Vercel Token Pass',
+  source: 'vercel-gateway',
+  status: 'ok',
+  allowanceUsd: 150,
+  allowanceEntered: false,
+  periodWindow: null,
+  percentOfAllowance: true,
+  usedPercent: 20,
+  spentUsd: 30,
+  remainingUsd: 120,
+  ratePercentPerDay: 1,
+  rateBasis: 'recent',
+  projectedPercent: 28,
+  hitDay: null,
+  periodStart: '2026-11-20',
+  periodEnd: day(6),
+  renewal: '2026-12-20',
+  resetsAt: null,
+  daily: [{ day: day(6), percent: 20 }],
+  windows: [],
+  lastSpendDay: day(6),
+  staleSince: null,
+  historyRefused: false,
+  hint: null,
+  ...over,
+});
+
+const snapshot = (slots: SlotSnapshot[]): Snapshot => {
+  const readable = slots.filter(entry => entry.status === 'ok');
+  return {
+    slots,
+    overall: {
+      readable: readable.length,
+      configured: slots.filter(entry => entry.status !== 'disabled').length,
+      attention: readable.filter(entry =>
+        entry.usedPercent !== null && (entry.usedPercent >= 100 || entry.hitDay !== null)).length,
+    },
+    observedAt: 1_800_000_000_000,
+  };
+};
+
+/** The one app overlay this plugin registers. */
+const overlay = async () => {
+  const app = await loadPluginApp(() => import('./app.js'));
+  const registration = app.appOverlays[0];
+  if (!registration) throw new Error('the strip is not registered as an app overlay');
+  return registration;
+};
+
+/**
+ * Rendered into a detached container, so assertions read the portal's own output
+ * rather than the host sidebar's other children.
+ */
+const strip = async (rpc: Record<string, unknown>) => {
+  const registration = await overlay();
+  return renderSlot({ component: registration.component }, {}, { settings: {}, rpc } as never);
+};
+
+/**
+ * The strip is portalled into the sidebar, so its output is outside the slot's
+ * own container. Everything is queried through the sidebar for that reason.
+ */
+const circlesIn = (element: HTMLElement) =>
+  Array.from(element.querySelectorAll('svg circle'));
+
+const stripWith = async (snap: Snapshot) => strip({ getSnapshot: () => snap });
+
+describe('the pace strip', () => {
+  it('is registered as an app overlay, not a footer disclosure', async () => {
+    // A disclosure was two clicks and was closed by any other plugin's, which is
+    // the whole reason this is an overlay now.
+    const app = await loadPluginApp(() => import('./app.js'));
+    expect(app.appOverlays[0]?.id).toBe('subscription-pace');
+    expect(app.experimentalSidebarFooterItems).toHaveLength(0);
+  });
+
+  it('registers a content script that hides bb’s footer row', async () => {
+    // The strip takes the footer row's place, so the row has to go — and it has
+    // to go from a content script, whose disposer the host runs when the plugin
+    // stops, or the row would stay hidden after uninstalling.
+    const app = await loadPluginApp(() => import('./app.js'));
+    expect(app.contentScripts.map(script => script.id)).toContain('hide-sidebar-footer');
+
+    const mounted = await mountPluginContentScripts(app, { pluginId: 'subscription-pace' });
+    const style = document.head.querySelector('style[data-subscription-pace="hide-footer"]');
+    expect(style?.textContent).toContain('[data-sidebar="footer"]');
+    expect(style?.textContent).toContain('display:none');
+
+    await mounted.lifecycle.dispose();
+    expect(document.head.querySelector('style[data-subscription-pace="hide-footer"]')).toBeNull();
+  });
+
+  it('states what is left, per subscription, as a number', async () => {
+    // The ring is the glance; the number is there so the arc does not have to be
+    // estimated. Remaining, not used: "8% left" is the fact that decides whether
+    // to open the panel.
+    const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 92 })]));
+    expect(await view.findByText('Vercel Token Pass')).toBeTruthy();
+    expect(view.getByText('8% left')).toBeTruthy();
+  });
+
+  it('draws the remaining share as the arc, so a fresh allowance is a full ring', async () => {
+    // The Fireworks/Token Pass convention. Filling with spend instead would draw
+    // a rarely used subscription as an almost-empty circle, which at 16px reads
+    // as a broken icon rather than as good news.
+    const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 10 })]));
+    await view.findByText('Vercel Token Pass');
+    const circles = circlesIn(sidebar);
+    // One track plus one arc.
+    expect(circles).toHaveLength(2);
+    const [drawn] = (circles[1]!.getAttribute('stroke-dasharray') ?? '').split(' ');
+    expect(Number(drawn)).toBeCloseTo(2 * Math.PI * 40 * 0.9, 4);
+  });
+
+  it('draws no arc at all on a spent allowance', async () => {
+    // A zero-length dash with a round cap paints a dot that reads as a tiny
+    // amount left. Nothing is drawn instead.
+    const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 100, remainingUsd: 0 })]));
+    await view.findByText('Vercel Token Pass');
+    expect(view.getByText('0% left')).toBeTruthy();
+    expect(circlesIn(sidebar)).toHaveLength(1);
+  });
+
+  it('marks a ring in trouble without turning every ring amber', async () => {
+    // Amber is the only signal available in a widget that prints no verdict, so
+    // it is spent on the slots that are actually in trouble — over the limit, or
+    // forecast to hit it before the reset.
+    const view = await stripWith(snapshot([
+      slot({ index: 0, usedPercent: 40 }),
+      slot({
+        index: 1, kind: 'opencode-go', label: 'OpenCode Go', source: 'opencode-usage',
+        allowanceUsd: 0, usedPercent: 55, hitDay: day(9), spentUsd: null, remainingUsd: null,
+      }),
+    ]));
+    await view.findByText('OpenCode Go');
+    const arcs = circlesIn(sidebar)
+      .filter(circle => circle.getAttribute('stroke') !== 'currentColor');
+    expect(arcs).toHaveLength(2);
+    // The calm one keeps its series colour; the one in trouble takes the warning.
+    expect(arcs[0]!.getAttribute('stroke')).toContain('#');
+    expect(arcs[1]!.getAttribute('stroke')).toBe('var(--warning)');
+  });
+
+  it('names a subscription it cannot read instead of drawing an empty ring', async () => {
+    // An empty ring means "spent". Drawing one for a source that failed is the
+    // one lie this widget could tell, and it is also invisible: the reader would
+    // see a spent subscription rather than a broken one.
+    const view = await stripWith(snapshot([
+      slot({ index: 0 }),
+      slot({
+        index: 2, kind: 'antigravity', label: 'Antigravity (Gemini)', source: 'antigravity-usage',
+        status: 'unauthenticated', usedPercent: null, spentUsd: null, remainingUsd: null, daily: [],
+      }),
+    ]));
+    await view.findByText('Vercel Token Pass');
+    expect(view.getByText(/No reading: Antigravity \(Gemini\)/)).toBeTruthy();
+    // One ring, for the one reader that answered.
+    expect(sidebar.querySelectorAll('svg')).toHaveLength(1);
+  });
+
+  it('omits an untracked slot entirely', async () => {
+    // A slot on "Not tracked" is not a subscription that failed; it is one the
+    // user does not have. Listing it as unreadable would invent a problem.
+    const view = await stripWith(snapshot([
+      slot({ index: 0 }),
+      slot({ index: 1, kind: 'none', label: 'Slot 2', status: 'disabled', usedPercent: null, daily: [] }),
+    ]));
+    await view.findByText('Vercel Token Pass');
+    expect(view.queryByText(/No reading/)).toBeNull();
+    expect(view.queryByText('Slot 2')).toBeNull();
+  });
+
+  it('says so plainly when nothing is tracked, rather than drawing nothing', async () => {
+    // An empty strip with no explanation reads as a broken plugin. The panel has
+    // the setup steps; this says which state the plugin is in and stops.
+    const view = await stripWith(snapshot([
+      slot({ index: 0, kind: 'none', label: 'Slot 1', status: 'disabled', usedPercent: null, daily: [] }),
+    ]));
+    expect(await view.findByText('No subscription tracked')).toBeTruthy();
+    expect(sidebar.querySelectorAll('svg')).toHaveLength(0);
+  });
+
+  it('carries no second fact per row', async () => {
+    // A row is a ring, a name and a share. The reset date was here for one
+    // iteration and it turned four glancing lines into a table — which is the
+    // panel's job, and the panel already has it.
+    const view = await stripWith(snapshot([slot({ index: 0, renewal: '2026-12-20' })]));
+    await view.findByText('Vercel Token Pass');
+    expect(view.queryByText('Dec 20')).toBeNull();
+    expect(view.queryByText(/Resets|Renews/)).toBeNull();
+  });
+
+  it('reports its own failure rather than showing the last good rings', async () => {
+    // A stale ring is worse than no ring: it states a level that may have changed
+    // with nothing saying it is old.
+    const view = await strip({ getSnapshot: () => Promise.reject(new Error('offline')) });
+    expect(await view.findByText(/could not read its state/)).toBeTruthy();
+    expect(sidebar.querySelectorAll('svg')).toHaveLength(0);
+  });
+
+  it('re-reads every half hour instead of only on mount', async () => {
+    // The widget is always on screen, so a figure that never moves would be the
+    // most confidently wrong thing in bb. Half an hour is past the collector's
+    // one-minute cache, so each poll is a real measurement.
+    vi.useFakeTimers();
+    const getSnapshot = vi.fn(() => Promise.resolve(snapshot([slot({ index: 0 })])));
+    const view = await strip({ getSnapshot });
+    // Flushes the promise the first read returned inside act: `waitFor` polls on
+    // the very clock this test is about to advance, so it would never settle.
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(getSnapshot).toHaveBeenCalledTimes(1);
+    expect(view.getByText('Vercel Token Pass')).toBeTruthy();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(29 * 60 * 1000); });
+    expect(getSnapshot).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60 * 1000); });
+    expect(getSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders into the sidebar that is on screen, not the first one in the DOM', async () => {
+    // bb renders a desktop panel and a mobile drawer from one component, and a
+    // closed one stays in the tree. An off-canvas desktop panel keeps its width
+    // but sits off the left edge, so picking the first match portals the strip
+    // into a column nobody can see — the widget is then mounted and invisible.
+    const offscreen = document.createElement('div');
+    offscreen.dataset.sidebar = 'sidebar';
+    offscreen.getBoundingClientRect = () =>
+      ({ left: -WIDTH, width: WIDTH, height: 800, top: 0, bottom: 800, right: 0, x: -WIDTH,
+        y: 0, toJSON: () => ({}) }) as DOMRect;
+    // Before the visible one, which is what a portal keyed on document order hits.
+    sidebar.before(offscreen);
+
+    const view = await stripWith(snapshot([slot({ index: 0 })]));
+    await view.findByText('Vercel Token Pass');
+    expect(circlesIn(sidebar).length).toBeGreaterThan(0);
+    expect(offscreen.querySelectorAll('svg')).toHaveLength(0);
+    offscreen.remove();
+  });
+
+  it('hides itself in a rail rather than squashing a row into it', async () => {
+    // A rail is one column of icons. The rail's own glyph still opens the panel,
+    // so nothing is lost by staying out of its way.
+    sidebar.getBoundingClientRect = () =>
+      ({ left: 0, width: 48, height: 800, top: 0, bottom: 800, right: 48, x: 0, y: 0,
+        toJSON: () => ({}) }) as DOMRect;
+    const view = await stripWith(snapshot([slot({ index: 0 })]));
+    // The snapshot still arrives; it is the drawing that stops.
+    await vi.waitFor(() => expect(view.inspection.rpcCalls).toHaveLength(1));
+    expect(view.queryByText('Vercel Token Pass')).toBeNull();
+    expect(sidebar.querySelectorAll('svg')).toHaveLength(0);
+  });
+});
