@@ -4,6 +4,7 @@ import { useBbNavigate, useRpc, useSettings } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from '../server.js';
 import type { SlotSnapshot, Snapshot } from '../collector.js';
 import { seriesColor } from '../lib/series.js';
+import { usePortalScopeProps } from '../lib/portal-scope.js';
 
 /**
  * The always-on pace strip: one ring per readable subscription, and almost no
@@ -75,20 +76,43 @@ const STROKE = 14;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 /**
- * The sidebar's inner column, which is where the strip belongs.
+ * The column the strip renders into: the sidebar card's own content stack.
+ *
+ * Not the sidebar root. bb puts its whole panel — rail, card, and the window
+ * chrome around them — in one grid, and the row beneath the card is where that
+ * chrome lives, so a strip appended to the root lands *below* the dark card
+ * rather than inside it: full column width, transparent background, and reading
+ * as part of the window rather than as part of the sidebar. Appending to the
+ * flex column the thread list scrolls in puts it inside the card, under the
+ * list and above the rail's settings glyph, which is where a level belongs.
+ *
+ * That column is found from its scrolling child rather than by repeating bb's
+ * class list, so a utility rename cannot mis-target it: `[data-sidebar="content"]`
+ * is the thread list, and its parent is the stack the strip joins. There is no
+ * plugin API for this slot, so the lookup still depends on bb's markup and is
+ * worth re-reading when the host changes its sidebar — but a selector that stops
+ * matching fails visibly (nothing renders) rather than portalling somewhere
+ * plausible.
+ */
+const CONTENT_REGION = '[data-sidebar="content"]';
+
+/**
+ * The card column in the panel bb is actually showing.
  *
  * bb renders a desktop panel and a mobile drawer from the same component, and a
  * closed one stays in the tree: the off-canvas desktop panel keeps its width but
  * is moved off the left edge, and a closed drawer is zero-width. Picking the
- * first match would therefore portal into a panel nobody can see, so the best
+ * first match would therefore portal into a card nobody can see, so the best
  * candidate is chosen by geometry — on screen and wide enough first, then wide
  * enough, then anything, so that the strip's own visibility test decides rather
  * than a hidden node winning the lookup.
  */
 function findSidebarBody(): HTMLElement | null {
   const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>('[data-sidebar="sidebar"]'),
-  );
+    document.querySelectorAll<HTMLElement>(CONTENT_REGION),
+  )
+    .map(content => content.parentElement)
+    .filter((column): column is HTMLElement => column !== null);
   const usable = (element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
     return { wide: rect.width >= MIN_WIDTH, onScreen: rect.left + rect.width > 0 };
@@ -375,17 +399,23 @@ function Strip({ snapshot, failed }: { snapshot: Snapshot | null; failed: boolea
 /**
  * The overlay entry point bb mounts.
  *
- * Renders into the sidebar column, not the page: the host's overlay container
+ * Renders into the sidebar card, not the page: the host's overlay container
  * offers no chrome or position of its own, and the sidebar is the place the
  * reader expects a level to be, beside the threads it belongs to.
+ *
+ * The wrapper takes its attributes from `usePortalScopeProps` because the
+ * portal leaves the subtree bb scoped this plugin's stylesheet to. Without them
+ * every class on the strip is inert and the widget degrades to unstyled text, so
+ * they are required rather than decorative.
  */
 export function PaceStrip() {
   const { host, visible } = useSidebarHost();
   const { snapshot, failed } = useSnapshot();
+  const scopeProps = usePortalScopeProps();
 
   if (host === null || !visible) return null;
   return createPortal(
-    <div data-subscription-pace-strip="">
+    <div data-subscription-pace-strip="" {...scopeProps}>
       <Strip snapshot={snapshot} failed={failed} />
     </div>,
     host,
