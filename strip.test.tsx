@@ -415,6 +415,8 @@ describe('the pace strip', () => {
     const panelButton = view.getByRole('button', { name: /Vercel Token Pass/ });
     expect(panelButton.contains(refreshButton)).toBe(false);
     expect(refreshButton.className).toContain('opacity-0');
+    // A supported host glyph, not RefreshCw, which falls back to a lightning bolt.
+    expect(refreshButton.querySelector('[data-icon="RotateCcw"]')).not.toBeNull();
     // Named, because bb's sidebar is itself a `group`: an unnamed group-hover
     // would show the control on a hover anywhere in the sidebar.
     expect(refreshButton.className).toContain('group-hover/strip:opacity-100');

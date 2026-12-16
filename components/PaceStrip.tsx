@@ -554,7 +554,9 @@ function Strip({
         }`}
       >
         <Icon
-          name="RefreshCw"
+          // BB's icon set has RotateCcw, not RefreshCw: an unknown name falls
+          // back to Zap (a lightning bolt), which is not a refresh symbol.
+          name="RotateCcw"
           className={`size-3 ${refreshing ? 'animate-spin' : ''}`}
           aria-hidden
         />
