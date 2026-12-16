@@ -310,8 +310,11 @@ describe('the pace strip', () => {
     const panelButton = view.getByRole('button', { name: /Vercel Token Pass/ });
     expect(panelButton.contains(refreshButton)).toBe(false);
     expect(refreshButton.className).toContain('opacity-0');
-    expect(refreshButton.className).toContain('group-hover:opacity-100');
+    // Named, because bb's sidebar is itself a `group`: an unnamed group-hover
+    // would show the control on a hover anywhere in the sidebar.
+    expect(refreshButton.className).toContain('group-hover/strip:opacity-100');
     expect(refreshButton.className).toContain('focus-visible:opacity-100');
+    expect(refreshButton.closest('.group\\/strip')).not.toBeNull();
     // The control floats inside the card's corner on a solid circle, so the
     // sidebar cannot clip it and the resting rows keep their full width.
     expect(panelButton.className).toContain('px-2');

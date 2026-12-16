@@ -448,7 +448,7 @@ function Strip({
         : null;
 
   return (
-    <div className="group relative mx-2 mb-2 w-[calc(100%-1rem)] shrink-0">
+    <div className="group/strip relative mx-2 mb-2 w-[calc(100%-1rem)] shrink-0">
       <button
         type="button"
         onClick={() => navigate.toPluginPanel('subscription-pace')}
@@ -479,7 +479,7 @@ function Strip({
         className={`absolute right-1 top-1 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60 ${
           refreshing
             ? 'opacity-100'
-            : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+            : 'pointer-events-none opacity-0 group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
         }`}
       >
         <Icon
