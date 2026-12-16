@@ -49,9 +49,11 @@ and open the panel — click the strip — for anything more. It re-reads every
 thirty minutes, so a figure can be up to half an hour old; say so if freshness
 matters.
 
-A subscription that could not be read is **named** under the rings ("No
-reading: …"), never drawn as an empty ring — an empty ring means spent. Untracked
-slots are omitted entirely; they are not broken subscriptions.
+Spent allowances (0% left) are hidden at rest; the second hover control on the
+card reveals them again, and if every allowance is spent the card says "All
+allowances spent". A subscription that could not be read is **named** under the
+rings ("No reading: …"), never drawn as an empty ring — an empty ring means
+spent. Untracked slots are omitted entirely; they are not broken subscriptions.
 
 BB's own sidebar footer row is hidden while this plugin is installed, so the
 Settings, mobile-app and report-bug buttons are not in the sidebar. Point at the

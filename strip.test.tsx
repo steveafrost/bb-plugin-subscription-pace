@@ -154,7 +154,7 @@ describe('the pace strip', () => {
     // The widget answers "how much is left" at a glance, so the row with the
     // most left belongs at the top regardless of which slot it was configured in.
     const view = await stripWith(snapshot([
-      slot({ index: 0, label: 'Vercel Token Pass', usedPercent: 100, remainingUsd: 0 }),
+      slot({ index: 0, label: 'Vercel Token Pass', usedPercent: 90, remainingUsd: 0 }),
       slot({
         index: 1, label: 'OpenCode Go', kind: 'opencode-go', source: 'opencode-usage',
         allowanceUsd: 0, usedPercent: 20, spentUsd: null, remainingUsd: null,
@@ -168,7 +168,7 @@ describe('the pace strip', () => {
     const rows = Array.from(sidebar.querySelectorAll('span'))
       .map(node => node.textContent ?? '')
       .filter(text => /^\d+% left$/.test(text));
-    expect(rows).toEqual(['80% left', '40% left', '0% left']);
+    expect(rows).toEqual(['80% left', '40% left', '10% left']);
   });
 
   it('draws the remaining share as the arc, so a fresh allowance is a full ring', async () => {
@@ -184,13 +184,18 @@ describe('the pace strip', () => {
     expect(Number(drawn)).toBeCloseTo(2 * Math.PI * 40 * 0.9, 4);
   });
 
-  it('draws no arc at all on a spent allowance', async () => {
+  it('draws no arc at all on a spent allowance once revealed', async () => {
     // A zero-length dash with a round cap paints a dot that reads as a tiny
-    // amount left. Nothing is drawn instead.
+    // amount left. Nothing is drawn instead; the neutral track turns red so
+    // the spent ring still reads as critical rather than merely empty.
     const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 100, remainingUsd: 0 })]));
+    await view.findByText('All allowances spent');
+    fireEvent.click(view.getByRole('button', { name: 'Show 1 spent subscription' }));
     await view.findByText('Vercel Token Pass');
     expect(view.getByText('0% left')).toBeTruthy();
-    expect(circlesIn(sidebar)).toHaveLength(1);
+    const circles = circlesIn(sidebar);
+    expect(circles).toHaveLength(1);
+    expect(circles[0]!.getAttribute('stroke')).toBe('var(--destructive)');
   });
 
   it('uses the same green, yellow, red scale for every provider', async () => {
@@ -210,6 +215,8 @@ describe('the pace strip', () => {
       slot({ index: 2, label: 'Vercel Token Pass', usedPercent: 40 }),
     ]));
     await view.findByText('OpenCode Go');
+    fireEvent.click(view.getByRole('button', { name: 'Show 1 spent subscription' }));
+    await view.findByText('ChatGPT / Codex');
     const arcs = circlesIn(sidebar)
       .filter(circle => circle.getAttribute('stroke') !== 'currentColor');
     expect(arcs).toHaveLength(3);
@@ -237,6 +244,57 @@ describe('the pace strip', () => {
       'var(--warning)',
       'var(--destructive)',
     ]);
+  });
+
+  it('hides spent allowances at rest and reveals them from a hover control', async () => {
+    const view = await stripWith(snapshot([
+      slot({ index: 0, label: 'Vercel Token Pass', usedPercent: 40 }),
+      slot({
+        index: 1, label: 'OpenCode Go', kind: 'opencode-go', source: 'opencode-usage',
+        allowanceUsd: 0, usedPercent: 20, spentUsd: null, remainingUsd: null,
+      }),
+      slot({
+        index: 2, label: 'ChatGPT / Codex', kind: 'codex', source: 'codex-usage',
+        usedPercent: 100, spentUsd: null, remainingUsd: null,
+      }),
+    ]));
+    await view.findByText('OpenCode Go');
+    expect(view.queryByText('ChatGPT / Codex')).toBeNull();
+
+    const reveal = view.getByRole('button', { name: 'Show 1 spent subscription' });
+    expect(reveal.getAttribute('aria-pressed')).toBe('false');
+    // Hidden until hover/focus, like refresh, and a sibling of the panel button.
+    expect(reveal.className).toContain('opacity-0');
+    expect(reveal.className).toContain('group-hover/strip:opacity-100');
+    expect(reveal.querySelector('[data-icon="Eye"]')).not.toBeNull();
+    expect(reveal.closest('button')).not.toBe(view.getByRole('button', { name: /Vercel Token Pass/ }));
+
+    fireEvent.click(reveal);
+    expect(await view.findByText('ChatGPT / Codex')).toBeTruthy();
+    expect(view.getByText('0% left')).toBeTruthy();
+    const hide = view.getByRole('button', { name: 'Hide spent subscriptions' });
+    expect(hide.getAttribute('aria-pressed')).toBe('true');
+    expect(hide.querySelector('[data-icon="EyeOff"]')).not.toBeNull();
+
+    fireEvent.click(hide);
+    expect(view.queryByText('ChatGPT / Codex')).toBeNull();
+  });
+
+  it('shows all allowances spent rather than a blank card', async () => {
+    const view = await stripWith(snapshot([
+      slot({ index: 0, label: 'Vercel Token Pass', usedPercent: 100 }),
+    ]));
+    expect(await view.findByText('All allowances spent')).toBeTruthy();
+    expect(view.queryByText('Vercel Token Pass')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Show 1 spent subscription' }));
+    expect(await view.findByText('Vercel Token Pass')).toBeTruthy();
+    expect(view.queryByText('All allowances spent')).toBeNull();
+  });
+
+  it('offers no reveal control when nothing is hidden', async () => {
+    const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 20 })]));
+    await view.findByText('Vercel Token Pass');
+    expect(view.queryByRole('button', { name: /spent subscription/ })).toBeNull();
   });
 
   it('names a subscription it cannot read instead of drawing an empty ring', async () => {

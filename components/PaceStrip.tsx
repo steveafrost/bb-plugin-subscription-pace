@@ -44,6 +44,10 @@ import { Icon } from './ui/icon.js';
  * A subscription that cannot be read is listed by name rather than drawn: an
  * empty ring means "spent", and saying that about a source that failed is the
  * one lie this widget could tell.
+ *
+ * An empty (spent) allowance is hidden from the resting rows so they stay an
+ * at-a-glance list of what is still worth spending. A second hover control
+ * reveals them on demand — invisible until the card is hovered, like refresh.
  */
 
 /**
@@ -438,6 +442,9 @@ function Row({ slot }: { slot: SlotSnapshot }) {
   );
 }
 
+const HOVER_ACTION = 'absolute top-1 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
+const HOVER_REVEAL = 'pointer-events-none opacity-0 group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100';
+
 /**
  * The strip itself.
  *
@@ -445,15 +452,15 @@ function Row({ slot }: { slot: SlotSnapshot }) {
  * gone with the row this replaced, and a widget that reports a number with no
  * way to ask about it is a dead end. Every row goes to the same panel.
  *
- * A refresh control sits beside that button, not inside it: a button nested in a
- * button is invalid HTML, and a click on it must measure again without also
- * navigating to the panel. It stays invisible until the card is hovered or the
- * control is focused, so the resting widget is still only rings, names and
- * numbers — no permanent chrome for an occasional action.
+ * Refresh and reveal are sibling buttons beside that button, not inside it: a
+ * button nested in a button is invalid HTML, and a click on either must act
+ * without also navigating to the panel. Both stay invisible until the card is
+ * hovered or the control is focused, so the resting widget is still only rings,
+ * names and numbers — no permanent chrome for occasional actions.
  *
- * The control floats inside the card's top-right corner instead of overhanging
- * it, where the sidebar boundary clipped it. A solid circular background keeps
- * it legible and cleanly covers whatever sits underneath while hovered, so the
+ * The controls float inside the card's top-right corner instead of overhanging
+ * it, where the sidebar boundary clipped them. Solid circular backgrounds keep
+ * them legible and cleanly cover whatever sits underneath while hovered, so the
  * resting layout needs no reserved gutter.
  */
 function Strip({
@@ -468,11 +475,16 @@ function Strip({
   onRefresh: () => void;
 }) {
   const navigate = useBbNavigate();
+  const [revealHidden, setRevealHidden] = useState(false);
   // Highest remaining share first, so the healthiest allowance is at the top;
   // ties keep their configured slot order.
   const readable = (snapshot?.slots ?? [])
     .filter(slot => slot.status === 'ok')
     .sort((a, b) => remainingPercent(b) - remainingPercent(a) || a.index - b.index);
+  // Spent allowances are hidden at rest; revealing puts them back in the same
+  // remaining-share order, which leaves them at the bottom.
+  const hidden = readable.filter(slot => remainingPercent(slot) <= 0);
+  const shown = revealHidden ? readable : readable.filter(slot => remainingPercent(slot) > 0);
   // Named, not drawn: a tracked subscription with no reading must not vanish, or
   // the strip would disagree with the panel about what is being tracked.
   const unreadable = (snapshot?.slots ?? [])
@@ -504,25 +516,41 @@ function Strip({
           <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
             {notice}
           </span>
-        ) : (
-          readable.map(slot => <Row key={slot.index} slot={slot} />)
-        )}
+        ) : shown.length > 0 ? (
+          shown.map(slot => <Row key={slot.index} slot={slot} />)
+        ) : hidden.length > 0 ? (
+          <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
+            All allowances spent
+          </span>
+        ) : null}
         {notice === null && unreadable.length > 0 ? (
           <span className="text-[10px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
             {`No reading: ${unreadable.join(', ')}`}
           </span>
         ) : null}
       </button>
+      {hidden.length > 0 ? (
+        <button
+          type="button"
+          onClick={() => setRevealHidden(value => !value)}
+          aria-label={revealHidden
+            ? 'Hide spent subscriptions'
+            : `Show ${hidden.length} spent ${hidden.length === 1 ? 'subscription' : 'subscriptions'}`}
+          title={revealHidden ? 'Hide spent subscriptions' : 'Show spent subscriptions'}
+          aria-pressed={revealHidden}
+          className={`${HOVER_ACTION} right-7 ${HOVER_REVEAL}`}
+        >
+          <Icon name={revealHidden ? 'EyeOff' : 'Eye'} className="size-3" aria-hidden />
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={onRefresh}
         disabled={refreshing}
         aria-label="Refresh subscriptions"
         title="Refresh subscriptions"
-        className={`absolute right-1 top-1 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60 ${
-          refreshing
-            ? 'opacity-100'
-            : 'pointer-events-none opacity-0 group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+        className={`${HOVER_ACTION} right-1 disabled:opacity-60 ${
+          refreshing ? 'opacity-100' : HOVER_REVEAL
         }`}
       >
         <Icon

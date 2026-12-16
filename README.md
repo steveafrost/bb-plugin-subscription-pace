@@ -40,12 +40,16 @@ red with 20% or less left, including spent. A ring is never green when the
 panel's header counts that subscription as needing attention. Provider colours
 still identify each line in the panel's chart.
 
-Two things it deliberately does not do. It carries **no second fact per row**: no
-reset date, no dollars, no verdict. Those are the panel's, and adding them turns
-four glancing lines into a small table. And it **never draws a ring for a
-subscription it could not read** — an empty ring means "spent", which would be the
-one lie this widget could tell — so anything unreadable is named in a line beneath
-instead, and an untracked slot is left out entirely.
+Spent allowances (0% left) are hidden from the resting rows; hovering the card
+shows a second circular control that reveals or hides them again. If every
+allowance is spent the card says so rather than going blank. A subscription that
+could not be read is never drawn as an empty ring — an empty ring means "spent",
+which would be the one lie this widget could tell — so anything unreadable is
+named in a line beneath instead, and an untracked slot is left out entirely.
+
+It carries **no second fact per row**: no reset date, no dollars, no verdict.
+Those are the panel's, and adding them turns four glancing lines into a small
+table.
 
 ### The footer row it replaces
 
