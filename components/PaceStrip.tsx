@@ -317,6 +317,10 @@ function useSnapshot() {
 const inTrouble = (slot: SlotSnapshot): boolean =>
   slot.usedPercent !== null && (slot.usedPercent >= 100 || slot.hitDay !== null);
 
+/** The displayed remaining share, shared by the row and the strip's sort order. */
+const remainingPercent = (slot: SlotSnapshot): number =>
+  Math.max(0, 100 - (slot.usedPercent ?? 0));
+
 /**
  * One subscription's ring.
  *
@@ -380,7 +384,7 @@ function Ring({ slot }: { slot: SlotSnapshot }) {
  */
 function Row({ slot }: { slot: SlotSnapshot }) {
   const warn = inTrouble(slot);
-  const remaining = Math.max(0, 100 - (slot.usedPercent ?? 0));
+  const remaining = remainingPercent(slot);
   return (
     <span className="flex items-center gap-1.5 text-[11px] leading-tight">
       <Ring slot={slot} />
@@ -429,7 +433,11 @@ function Strip({
   onRefresh: () => void;
 }) {
   const navigate = useBbNavigate();
-  const readable = (snapshot?.slots ?? []).filter(slot => slot.status === 'ok');
+  // Highest remaining share first, so the healthiest allowance is at the top;
+  // ties keep their configured slot order.
+  const readable = (snapshot?.slots ?? [])
+    .filter(slot => slot.status === 'ok')
+    .sort((a, b) => remainingPercent(b) - remainingPercent(a) || a.index - b.index);
   // Named, not drawn: a tracked subscription with no reading must not vanish, or
   // the strip would disagree with the panel about what is being tracked.
   const unreadable = (snapshot?.slots ?? [])

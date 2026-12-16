@@ -150,6 +150,27 @@ describe('the pace strip', () => {
     expect(view.getByText('8% left')).toBeTruthy();
   });
 
+  it('sorts rows by highest remaining share first', async () => {
+    // The widget answers "how much is left" at a glance, so the row with the
+    // most left belongs at the top regardless of which slot it was configured in.
+    const view = await stripWith(snapshot([
+      slot({ index: 0, label: 'Vercel Token Pass', usedPercent: 100, remainingUsd: 0 }),
+      slot({
+        index: 1, label: 'OpenCode Go', kind: 'opencode-go', source: 'opencode-usage',
+        allowanceUsd: 0, usedPercent: 20, spentUsd: null, remainingUsd: null,
+      }),
+      slot({
+        index: 2, label: 'ChatGPT / Codex', kind: 'codex', source: 'codex-usage',
+        usedPercent: 60, spentUsd: null, remainingUsd: null,
+      }),
+    ]));
+    await view.findByText('OpenCode Go');
+    const rows = Array.from(sidebar.querySelectorAll('span'))
+      .map(node => node.textContent ?? '')
+      .filter(text => /^\d+% left$/.test(text));
+    expect(rows).toEqual(['80% left', '40% left', '0% left']);
+  });
+
   it('draws the remaining share as the arc, so a fresh allowance is a full ring', async () => {
     // The Fireworks/Token Pass convention. Filling with spend instead would draw
     // a rarely used subscription as an almost-empty circle, which at 16px reads
