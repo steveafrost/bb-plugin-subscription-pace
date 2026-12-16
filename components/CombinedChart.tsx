@@ -15,8 +15,9 @@ import { windowCap } from '../window-caps.js';
  * axis, and it also makes the 100% rule mean something for every line at once.
  *
  * A subscription with a day-by-day series gets a curve. One that only reports a
- * live percentage gets a single marker, because a straight line back to the
- * period start would be an invented history.
+ * live percentage gets a single dot, because a straight line back to the period
+ * start would be an invented history — and a dashed stem down to the axis looked
+ * enough like a trend line to be mistaken for one.
  *
  * Styling is inline SVG attributes on host colour tokens rather than classes:
  * the plugin build emits Tailwind utilities only, so a custom class would have
@@ -52,6 +53,12 @@ const LABEL_GAP = 14;
 
 /** Rough width of one character at the end label's 11px, for sizing its halo. */
 const END_CHAR_WIDTH = 6.2;
+
+/** How far a single-reading label sits left of its marker column. */
+const END_LABEL_INSET = 14;
+
+/** Centre-to-centre spacing for markers that share the same day and percentage. */
+const MARKER_SEPARATION = 10;
 
 /**
  * Rough width of one character at the label's 10px, in plot units.
@@ -106,6 +113,8 @@ export function CombinedChart({ slots }: { slots: SlotSnapshot[] }) {
   const mixed = resets.some(reset => reset.exact === null);
   const needsResetList = resets.length > 1 || mixed;
   const trends = trendsFor(visible, today, s);
+  const endLabels = layoutEndLabels(visible, trends, s);
+  const markerOffsets = coincidentMarkerOffsets(visible);
 
   return (
     <figure className="m-0">
@@ -211,7 +220,7 @@ export function CombinedChart({ slots }: { slots: SlotSnapshot[] }) {
                 y={endY + trend.dy - 7}
                 textAnchor="end" fontSize="10" fill={trend.color} fillOpacity="0.9"
               >
-                {trend.label} → {Math.round(trend.projected)}%
+                {trendLabel(trend)}
               </text>
             </g>
           );
@@ -220,11 +229,9 @@ export function CombinedChart({ slots }: { slots: SlotSnapshot[] }) {
         {visible.map(slot => {
           const color = seriesColor(slot.index);
           const series = slot.daily;
-          // A label only needs clearing where something crosses it, and the only
-          // thing that does is a trend line leaving the same point.
-          const crossed = trends.some(trend => trend.index === slot.index);
           const last = series.at(-1);
           const single = series.length <= 1;
+          const dx = markerOffsets.get(slot.index) ?? 0;
           return (
             <g key={slot.index}>
               {!single ? (
@@ -234,49 +241,32 @@ export function CombinedChart({ slots }: { slots: SlotSnapshot[] }) {
                   strokeLinecap="round" strokeLinejoin="round"
                 />
               ) : null}
-              {single && last ? (
-                <>
-                  <line
-                    x1={s.x(last.day)} x2={s.x(last.day)} y1={s.y(0)} y2={s.y(last.percent)}
-                    stroke={color} strokeWidth="2" strokeDasharray="2 3" strokeOpacity="0.5"
-                  />
-                  <circle cx={s.x(last.day)} cy={s.y(last.percent)} r="4.5" fill={color} />
-                </>
+              {last ? (
+                <circle
+                  cx={s.x(last.day) + dx} cy={s.y(last.percent)}
+                  r={single ? 4.5 : 4} fill={color}
+                />
               ) : null}
-              {!single && last ? (
-                <circle cx={s.x(last.day)} cy={s.y(last.percent)} r="4" fill={color} />
-              ) : null}
-              {last ? (() => {
-                // The end label is the only text inside the plot, and a trend
-                // line leaving the same point crosses the first characters of
-                // it. Live data had the Token Pass trending at 234% draw
-                // straight through "Ve". A halo in the surface colour is the
-                // standard fix and costs nothing when nothing crosses it.
-                const text = `${slot.label} ${Math.round(last.percent)}%`;
-                const anchor = single ? 'end' : 'start';
-                const x = Math.min(s.x(last.day) + 8, GEOMETRY.width - GEOMETRY.padRight);
-                const y = s.y(visible.length === 1 ? last.percent : slot.usedPercent ?? 0) - 8;
-                const w = text.length * END_CHAR_WIDTH;
-                return (
-                  <>
-                    {crossed ? (
-                      <rect
-                        x={anchor === 'start' ? x - 3 : x - w - 3}
-                        y={y - 11} width={w + 6} height={14}
-                        fill="var(--card)" fillOpacity="0.85" rx="2"
-                      />
-                    ) : null}
-                    <text
-                      x={x} y={y} fontSize="11" fill={color} textAnchor={anchor}
-                    >
-                      {text}
-                    </text>
-                  </>
-                );
-              })() : null}
             </g>
           );
         })}
+
+        {/* Labels sit above every marker and carry a halo, so neither a warning
+            line nor a marker left on top of a moved label can hide a figure. */}
+        {endLabels.map(label => (
+          <g key={`label-${label.index}`}>
+            <rect
+              x={label.anchor === 'start' ? label.x - 3 : label.x - label.width - 3}
+              y={label.y - 11} width={label.width + 6} height={14}
+              fill="var(--card)" fillOpacity="0.85" rx="2"
+            />
+            <text
+              x={label.x} y={label.y} fontSize="11" fill={label.color} textAnchor={label.anchor}
+            >
+              {label.text}
+            </text>
+          </g>
+        ))}
       </svg>
 
       <figcaption className="mt-1 text-xs text-muted-foreground">
@@ -311,6 +301,119 @@ type Trend = {
   /** Shift applied to the label's y, in plot units, when two would collide. */
   dy: number;
 };
+
+/** The whole text of a trend label, shared by its drawing and its collision box. */
+function trendLabel(trend: Trend): string {
+  return `${trend.label} → ${Math.round(trend.projected)}%`;
+}
+
+/** One measured end label, after its row has been chosen to clear its neighbours. */
+type EndLabel = {
+  index: number;
+  text: string;
+  color: string;
+  x: number;
+  y: number;
+  anchor: 'start' | 'end';
+  width: number;
+};
+
+/** Horizontal extent and baseline of a label already placed on the plot. */
+type LabelBox = { left: number; right: number; y: number };
+
+function labelsOverlap(a: LabelBox, b: LabelBox): boolean {
+  return a.left < b.right + 4 && b.left < a.right + 4 && Math.abs(a.y - b.y) < LABEL_GAP;
+}
+
+/**
+ * Where each measured end label goes, keeping them off one another and off the
+ * trend labels.
+ *
+ * Live data had Vercel and ChatGPT / Codex both at 100% on the same day. Their
+ * labels ended at the same x and baseline, so the green text was printed over
+ * the orange and the pair read as a single garbled Vercel label. A label that
+ * collides is moved down by one line gap, then up, until it has a row of its
+ * own. Single-reading labels sit left of their markers rather than straddling
+ * them, leaving room for coincident markers to fan out and keeping a stacked
+ * label's halo off the dots.
+ */
+function layoutEndLabels(
+  visible: SlotSnapshot[],
+  trends: Trend[],
+  s: ReturnType<typeof scales>,
+): EndLabel[] {
+  const occupied: LabelBox[] = trends.map(trend => {
+    const text = trendLabel(trend);
+    const x = Math.max(GEOMETRY.padLeft, s.x(trend.end.day) - 6);
+    return { left: x - text.length * END_CHAR_WIDTH, right: x, y: s.y(trend.end.percent) + trend.dy - 7 };
+  });
+
+  const labels: EndLabel[] = [];
+  for (const slot of visible) {
+    const last = slot.daily.at(-1);
+    if (last === undefined) continue;
+    const single = slot.daily.length <= 1;
+    const text = `${slot.label} ${Math.round(last.percent)}%`;
+    const anchor = single ? 'end' : 'start';
+    const x = Math.min(
+      s.x(last.day) + (single ? -END_LABEL_INSET : END_LABEL_INSET),
+      GEOMETRY.width - GEOMETRY.padRight,
+    );
+    const baseY = s.y(visible.length === 1 ? last.percent : slot.usedPercent ?? 0) - 8;
+    const width = text.length * END_CHAR_WIDTH;
+    const left = anchor === 'end' ? x - width : x;
+    const right = anchor === 'end' ? x : x + width;
+
+    let y = baseY;
+    for (let step = 0; step <= 4; step++) {
+      const candidates = step === 0
+        ? [baseY]
+        : [baseY + step * LABEL_GAP, baseY - step * LABEL_GAP];
+      const found = candidates.find(candidate => {
+        if (candidate < 12 || candidate > GEOMETRY.height - 4) return false;
+        return !occupied.some(other => labelsOverlap({ left, right, y: candidate }, other));
+      });
+      if (found !== undefined) {
+        y = found;
+        break;
+      }
+    }
+
+    occupied.push({ left, right, y });
+    labels.push({
+      index: slot.index, text, color: seriesColor(slot.index), x, y, anchor, width,
+    });
+  }
+  return labels;
+}
+
+/**
+ * Sideways offsets for single-reading dots that share a day and percentage.
+ *
+ * Two dots on one point draw the second colour over the first, hiding a whole
+ * subscription. Only the dot is shifted a few units; the date, the label and
+ * any measured line stay where the data put them.
+ */
+function coincidentMarkerOffsets(visible: SlotSnapshot[]): Map<number, number> {
+  const groups = new Map<string, number[]>();
+  for (const slot of visible) {
+    if (slot.daily.length > 1) continue;
+    const last = slot.daily.at(-1);
+    if (last === undefined) continue;
+    const key = `${last.day}:${last.percent.toFixed(1)}`;
+    const group = groups.get(key) ?? [];
+    group.push(slot.index);
+    groups.set(key, group);
+  }
+  const offsets = new Map<number, number>();
+  for (const indexes of groups.values()) {
+    if (indexes.length < 2) continue;
+    indexes.forEach((index, i) => {
+      offsets.set(index, (i - (indexes.length - 1) / 2) * MARKER_SEPARATION);
+    });
+  }
+  return offsets;
+}
 
 /**
  * The dashed projection each visible slot earns, and where its label goes.

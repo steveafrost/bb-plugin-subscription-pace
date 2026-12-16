@@ -369,6 +369,82 @@ describe('CombinedChart trend line', () => {
   });
 });
 
+describe('CombinedChart single readings and coincident points', () => {
+  it('draws a single reading as a dot, with no stem to read as a second trend line', () => {
+    // The stem from the marker to the axis was dashed like the projection, so a
+    // single-reading subscription showed two dashed lines from one point. The
+    // row and the caption both call it one reading; the chart does too now.
+    render(<CombinedChart slots={[slot({
+      index: 0,
+      ratePercentPerDay: null,
+      rateBasis: 'none',
+      projectedPercent: 40,
+      daily: [{ day: '2026-11-09', percent: 40 }],
+    })]} />);
+
+    expect(document.querySelectorAll('svg line[stroke-dasharray="2 3"]')).toHaveLength(0);
+    expect(document.querySelectorAll('svg path[stroke-dasharray="6 5"]')).toHaveLength(0);
+    expect(document.querySelectorAll('svg circle')).toHaveLength(1);
+  });
+
+  it('keeps both labels and both markers when two subscriptions share a point', () => {
+    // The live shape: Vercel and ChatGPT / Codex both at 100% on the same day.
+    // Their labels used to print on top of each other, and the later dot painted
+    // over the earlier one, so the pair looked like one subscription's second
+    // trend line.
+    render(<CombinedChart slots={[
+      slot({
+        index: 0,
+        usedPercent: 100,
+        ratePercentPerDay: 3.7,
+        rateBasis: 'period',
+        projectedPercent: 115,
+        periodStart: '2026-11-20',
+        periodEnd: '2026-12-16',
+        renewal: '2026-12-20',
+        daily: [{ day: '2026-12-16', percent: 100 }],
+        historyRefused: true,
+      }),
+      slot({
+        index: 2,
+        kind: 'codex',
+        label: 'ChatGPT / Codex',
+        source: 'codex-usage',
+        allowanceUsd: 20,
+        usedPercent: 100,
+        spentUsd: null,
+        remainingUsd: null,
+        ratePercentPerDay: null,
+        rateBasis: 'none',
+        projectedPercent: 100,
+        periodStart: '2026-11-20',
+        periodEnd: '2026-12-16',
+        renewal: '2026-12-20',
+        resetsAt: '2026-12-20T14:00:23Z',
+        daily: [{ day: '2026-12-16', percent: 100 }],
+      }),
+    ]} />);
+
+    const texts = Array.from(document.querySelectorAll('svg text'));
+    const label = (text: string) => texts.find(node => node.textContent === text);
+    const vercel = label('Vercel Token Pass 100%');
+    const codex = label('ChatGPT / Codex 100%');
+    const trend = label('Vercel Token Pass → 115%');
+    expect(vercel).toBeTruthy();
+    expect(codex).toBeTruthy();
+    expect(trend).toBeTruthy();
+    const ys = [vercel, codex, trend].map(node => Number(node!.getAttribute('y')));
+    expect(Math.abs(ys[0]! - ys[1]!)).toBeGreaterThanOrEqual(14);
+    expect(Math.abs(ys[0]! - ys[2]!)).toBeGreaterThanOrEqual(14);
+    expect(Math.abs(ys[1]! - ys[2]!)).toBeGreaterThanOrEqual(14);
+
+    const dots = Array.from(document.querySelectorAll('svg circle'))
+      .filter(node => node.getAttribute('r') === '4.5');
+    expect(dots).toHaveLength(2);
+    expect(new Set(dots.map(node => node.getAttribute('cx'))).size).toBe(2);
+  });
+});
+
 describe('CombinedChart off-chart projection', () => {
   it('draws a line that leaves the top instead of losing it', () => {
     // The axis is pinned to PERCENT_MAX so every line reads against one frame, so
