@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup } from '@testing-library/react';
+import { act, cleanup, fireEvent } from '@testing-library/react';
 import { loadPluginApp, mountPluginContentScripts, renderSlot } from '@get-bb/plugin-sdk/testing/app';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SlotSnapshot, Snapshot } from './collector.js';
@@ -298,6 +298,55 @@ describe('the pace strip', () => {
     expect(getSnapshot).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60 * 1000); });
     expect(getSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the refresh control hidden until hovered or focused, and outside the panel button', async () => {
+    // The resting widget is only rings, names and numbers. A permanent refresh
+    // button would add chrome to a glanceable strip; nesting it inside the panel
+    // button would navigate as well as refresh, which is not what it says.
+    const view = await stripWith(snapshot([slot({ index: 0 })]));
+    await view.findByText('Vercel Token Pass');
+    const refreshButton = view.getByRole('button', { name: 'Refresh subscriptions' });
+    const panelButton = view.getByRole('button', { name: /Vercel Token Pass/ });
+    expect(panelButton.contains(refreshButton)).toBe(false);
+    expect(refreshButton.className).toContain('opacity-0');
+    expect(refreshButton.className).toContain('group-hover:opacity-100');
+    expect(refreshButton.className).toContain('focus-visible:opacity-100');
+  });
+
+  it('asks the server to measure again when refreshed, and shows the new reading', async () => {
+    // The half-hourly poll is allowed to take the collector's cached answer,
+    // but a click on Refresh must bypass it: an unchanged cached figure after
+    // asking for a fresh one would make the button look broken.
+    const first = snapshot([slot({ index: 0, usedPercent: 20 })]);
+    const second = snapshot([slot({ index: 0, usedPercent: 50 })]);
+    const getSnapshot = vi.fn(({ refresh }: { refresh?: boolean }) =>
+      Promise.resolve(refresh ? second : first));
+    const view = await strip({ getSnapshot });
+    await view.findByText('80% left');
+    expect(getSnapshot).toHaveBeenCalledWith({ refresh: false });
+
+    fireEvent.click(view.getByRole('button', { name: 'Refresh subscriptions' }));
+    expect(await view.findByText('50% left')).toBeTruthy();
+    expect(getSnapshot).toHaveBeenLastCalledWith({ refresh: true });
+  });
+
+  it('spins the refresh control while the measurement is in flight', async () => {
+    let finish: (value: Snapshot) => void = () => {};
+    const getSnapshot = vi.fn()
+      .mockResolvedValueOnce(snapshot([slot({ index: 0 })]))
+      .mockImplementationOnce(() => new Promise<Snapshot>(resolve => { finish = resolve; }));
+    const view = await strip({ getSnapshot });
+    await view.findByText('Vercel Token Pass');
+    const refreshButton = view.getByRole('button', { name: 'Refresh subscriptions' }) as HTMLButtonElement;
+
+    fireEvent.click(refreshButton);
+    await vi.waitFor(() => expect(refreshButton.disabled).toBe(true));
+    expect(refreshButton.querySelector('[data-icon]')?.className).toContain('animate-spin');
+
+    await act(async () => { finish(snapshot([slot({ index: 0, usedPercent: 50 })])); });
+    await view.findByText('50% left');
+    expect(refreshButton.disabled).toBe(false);
   });
 
   it('renders into the row that is on screen, not the first one in the DOM', async () => {

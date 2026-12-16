@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useBbNavigate, useRpc, useSettings } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from '../server.js';
 import type { SlotSnapshot, Snapshot } from '../collector.js';
 import { seriesColor } from '../lib/series.js';
 import { usePortalScopeProps } from '../lib/portal-scope.js';
+import { Icon } from './ui/icon.js';
 
 /**
  * The always-on pace strip: one ring per readable subscription, and almost no
@@ -230,36 +231,50 @@ function useSidebarHost(): { host: HTMLElement | null; visible: boolean } {
 }
 
 /**
- * The snapshot, refreshed every half hour.
+ * The snapshot, refreshed every half hour — or on demand from the hover action.
  *
- * Every read asks with `refresh: false`, which lands on the collector's cache
- * whenever anything else has just filled it, and the server's own 60-second
- * window bounds the rest. A poll this far apart is always past that window, so it
- * measures again without needing to demand a refresh — and demanding one would
- * make two open windows take turns bypassing a cache that exists to keep the
- * providers from being asked twice.
+ * The half-hourly read asks with `refresh: false`, which lands on the collector's
+ * cache whenever anything else has just filled it, and the server's own
+ * 60-second window bounds the rest. A poll this far apart is always past that
+ * window, so it measures again without needing to demand a refresh — and
+ * demanding one would make two open windows take turns bypassing a cache that
+ * exists to keep the providers from being asked twice. The hover action is the
+ * one case that does ask with `refresh: true`: the reader pressed a button that
+ * says “refresh”, so an unchanged cached answer would be a lie.
  */
 function useSnapshot() {
   const rpc = useRpc<typeof rpcContract>();
   const settings = useSettings();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   // Secrets are readable only on the server, so any change to the visible values
   // is enough to justify refetching rather than diffing each setting.
   const settingsKey = JSON.stringify(settings.values ?? {});
+  // Only the newest read may write state, so a slow poll cannot overwrite a
+  // manual refresh that landed after it (or the reverse).
+  const newestRead = useRef(0);
+  const alive = useRef(true);
+  const manualInFlight = useRef(false);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
     setFailed(false);
     const load = () => {
       if (document.visibilityState === 'hidden') return;
+      const read = ++newestRead.current;
       rpc.call('getSnapshot', { refresh: false })
         .then(result => {
-          if (!active) return;
+          if (!active || read !== newestRead.current) return;
           setSnapshot(result as Snapshot);
           setFailed(false);
         })
-        .catch(() => { if (active) setFailed(true); });
+        .catch(() => { if (active && read === newestRead.current) setFailed(true); });
     };
     load();
     const timer = window.setInterval(load, REFRESH_MS);
@@ -273,7 +288,25 @@ function useSnapshot() {
     };
   }, [rpc, settingsKey]);
 
-  return { snapshot, failed };
+  const refresh = useCallback(() => {
+    if (manualInFlight.current) return;
+    manualInFlight.current = true;
+    setRefreshing(true);
+    const read = ++newestRead.current;
+    rpc.call('getSnapshot', { refresh: true })
+      .then(result => {
+        if (!alive.current || read !== newestRead.current) return;
+        setSnapshot(result as Snapshot);
+        setFailed(false);
+      })
+      .catch(() => { if (alive.current && read === newestRead.current) setFailed(true); })
+      .finally(() => {
+        manualInFlight.current = false;
+        if (alive.current) setRefreshing(false);
+      });
+  }, [rpc]);
+
+  return { snapshot, failed, refreshing, refresh };
 }
 
 /**
@@ -369,11 +402,27 @@ function Row({ slot }: { slot: SlotSnapshot }) {
 /**
  * The strip itself.
  *
- * It is one button because the footer item that used to open the panel is gone
- * with the row this replaced, and a widget that reports a number with no way to
- * ask about it is a dead end. Every row goes to the same panel.
+ * The card is a button because the footer item that used to open the panel is
+ * gone with the row this replaced, and a widget that reports a number with no
+ * way to ask about it is a dead end. Every row goes to the same panel.
+ *
+ * A refresh control sits beside that button, not inside it: a button nested in a
+ * button is invalid HTML, and a click on it must measure again without also
+ * navigating to the panel. It stays invisible until the card is hovered or the
+ * control is focused, so the resting widget is still only rings, names and
+ * numbers — no permanent chrome for an occasional action.
  */
-function Strip({ snapshot, failed }: { snapshot: Snapshot | null; failed: boolean }) {
+function Strip({
+  snapshot,
+  failed,
+  refreshing,
+  onRefresh,
+}: {
+  snapshot: Snapshot | null;
+  failed: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
   const navigate = useBbNavigate();
   const readable = (snapshot?.slots ?? []).filter(slot => slot.status === 'ok');
   // Named, not drawn: a tracked subscription with no reading must not vanish, or
@@ -394,27 +443,47 @@ function Strip({ snapshot, failed }: { snapshot: Snapshot | null; failed: boolea
         : null;
 
   return (
-    <button
-      type="button"
-      onClick={() => navigate.toPluginPanel('subscription-pace')}
-      // No aria-label: the point of the label here would be "open the panel",
-      // and naming it that way would hide the one thing the widget says — the
-      // subscription names and what is left of each.
-      className="mx-2 mb-2 flex w-[calc(100%-1rem)] shrink-0 flex-col gap-1 rounded-lg border border-border bg-background/60 px-2 py-1.5 text-left"
-    >
-      {notice !== null ? (
-        <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
-          {notice}
-        </span>
-      ) : (
-        readable.map(slot => <Row key={slot.index} slot={slot} />)
-      )}
-      {notice === null && unreadable.length > 0 ? (
-        <span className="text-[10px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
-          {`No reading: ${unreadable.join(', ')}`}
-        </span>
-      ) : null}
-    </button>
+    <div className="group relative mx-2 mb-2 w-[calc(100%-1rem)] shrink-0">
+      <button
+        type="button"
+        onClick={() => navigate.toPluginPanel('subscription-pace')}
+        // No aria-label: the point of the label here would be "open the panel",
+        // and naming it that way would hide the one thing the widget says — the
+        // subscription names and what is left of each.
+        className="flex w-full flex-col gap-1 rounded-lg border border-border bg-background/60 px-2 py-1.5 text-left"
+      >
+        {notice !== null ? (
+          <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
+            {notice}
+          </span>
+        ) : (
+          readable.map(slot => <Row key={slot.index} slot={slot} />)
+        )}
+        {notice === null && unreadable.length > 0 ? (
+          <span className="text-[10px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
+            {`No reading: ${unreadable.join(', ')}`}
+          </span>
+        ) : null}
+      </button>
+      <button
+        type="button"
+        onClick={onRefresh}
+        disabled={refreshing}
+        aria-label="Refresh subscriptions"
+        title="Refresh subscriptions"
+        className={`absolute -right-2 -top-2 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60 ${
+          refreshing
+            ? 'opacity-100'
+            : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+        }`}
+      >
+        <Icon
+          name="RefreshCw"
+          className={`size-3 ${refreshing ? 'animate-spin' : ''}`}
+          aria-hidden
+        />
+      </button>
+    </div>
   );
 }
 
@@ -438,13 +507,13 @@ function Strip({ snapshot, failed }: { snapshot: Snapshot | null; failed: boolea
  */
 export function PaceStrip() {
   const { host, visible } = useSidebarHost();
-  const { snapshot, failed } = useSnapshot();
+  const { snapshot, failed, refreshing, refresh } = useSnapshot();
   const scopeProps = usePortalScopeProps();
 
   if (host === null || !visible) return null;
   return createPortal(
     <div data-subscription-pace-strip="" style={{ width: '100%' }} {...scopeProps}>
-      <Strip snapshot={snapshot} failed={failed} />
+      <Strip snapshot={snapshot} failed={failed} refreshing={refreshing} onRefresh={refresh} />
     </div>,
     host,
   );
