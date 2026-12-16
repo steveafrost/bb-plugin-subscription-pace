@@ -40,12 +40,14 @@ button.
 
 A strip at the bottom of BB's sidebar, always visible (an app overlay, not a
 disclosure), shows one ring per readable subscription, filled with the share that
-is **left**, plus that percentage — no reset date, no dollars, no verdict. Amber
-means over the limit or forecast to be before it resets; otherwise the ring keeps
-its chart colour. When asked how much is left without opening the panel, this is
-the answer: quote the percentage it shows, and open the panel — click the strip —
-for anything more. It re-reads every thirty minutes, so a figure can be up to half
-an hour old; say so if freshness matters.
+is **left**, plus that percentage — no reset date, no dollars, no verdict. Every
+ring uses the same traffic light: green with more than half left and no
+forecast overspend, yellow with 20–50% left or forecast to run out before its
+reset, red with 20% or less left (including spent). When asked how much is left
+without opening the panel, this is the answer: quote the percentage it shows,
+and open the panel — click the strip — for anything more. It re-reads every
+thirty minutes, so a figure can be up to half an hour old; say so if freshness
+matters.
 
 A subscription that could not be read is **named** under the rings ("No
 reading: …"), never drawn as an empty ring — an empty ring means spent. Untracked

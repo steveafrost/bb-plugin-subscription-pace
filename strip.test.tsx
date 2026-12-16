@@ -193,24 +193,50 @@ describe('the pace strip', () => {
     expect(circlesIn(sidebar)).toHaveLength(1);
   });
 
-  it('marks a ring in trouble without turning every ring amber', async () => {
-    // Amber is the only signal available in a widget that prints no verdict, so
-    // it is spent on the slots that are actually in trouble — over the limit, or
-    // forecast to hit it before the reset.
+  it('uses the same green, yellow, red scale for every provider', async () => {
+    // Provider chart colours make rings read as decoration, not as a level. A
+    // universal traffic light — green with plenty left, yellow when low or
+    // forecast to run out, red with 20% or less — means the same beside every
+    // provider.
     const view = await stripWith(snapshot([
-      slot({ index: 0, usedPercent: 40 }),
+      slot({
+        index: 0, kind: 'codex', label: 'ChatGPT / Codex', source: 'codex-usage',
+        usedPercent: 100, spentUsd: null, remainingUsd: null,
+      }),
       slot({
         index: 1, kind: 'opencode-go', label: 'OpenCode Go', source: 'opencode-usage',
         allowanceUsd: 0, usedPercent: 55, hitDay: day(9), spentUsd: null, remainingUsd: null,
       }),
+      slot({ index: 2, label: 'Vercel Token Pass', usedPercent: 40 }),
     ]));
     await view.findByText('OpenCode Go');
     const arcs = circlesIn(sidebar)
       .filter(circle => circle.getAttribute('stroke') !== 'currentColor');
-    expect(arcs).toHaveLength(2);
-    // The calm one keeps its series colour; the one in trouble takes the warning.
-    expect(arcs[0]!.getAttribute('stroke')).toContain('#');
-    expect(arcs[1]!.getAttribute('stroke')).toBe('var(--warning)');
+    expect(arcs).toHaveLength(3);
+    // Rows sort by remaining share: healthy, watch, critical.
+    expect(arcs.map(circle => circle.getAttribute('stroke'))).toEqual([
+      'var(--success)',
+      'var(--warning)',
+      'var(--destructive)',
+    ]);
+    // No provider palette leaked into the rings.
+    expect(arcs.every(circle => !(circle.getAttribute('stroke') ?? '').includes('#'))).toBe(true);
+  });
+
+  it('turns yellow under half left and red at twenty percent or less', async () => {
+    const view = await stripWith(snapshot([
+      slot({ index: 0, label: 'Plenty', usedPercent: 40 }), // 60% left
+      slot({ index: 1, label: 'Watching', usedPercent: 70 }), // 30% left
+      slot({ index: 2, label: 'Critical', usedPercent: 85 }), // 15% left
+    ]));
+    await view.findByText('Plenty');
+    const arcs = circlesIn(sidebar)
+      .filter(circle => circle.getAttribute('stroke') !== 'currentColor');
+    expect(arcs.map(circle => circle.getAttribute('stroke'))).toEqual([
+      'var(--success)',
+      'var(--warning)',
+      'var(--destructive)',
+    ]);
   });
 
   it('names a subscription it cannot read instead of drawing an empty ring', async () => {

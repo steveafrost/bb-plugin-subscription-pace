@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { useBbNavigate, useRpc, useSettings } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from '../server.js';
 import type { SlotSnapshot, Snapshot } from '../collector.js';
-import { seriesColor } from '../lib/series.js';
 import { usePortalScopeProps } from '../lib/portal-scope.js';
 import { Icon } from './ui/icon.js';
 
@@ -34,6 +33,13 @@ import { Icon } from './ui/icon.js';
  * one. The opposite convention — filling as spend accumulates — would leave a
  * rarely used subscription drawn as an almost-empty circle, which at this size
  * reads as a broken icon rather than as good news.
+ *
+ * **Colour is a universal traffic light**, not the provider's chart colour:
+ * green with more than half left and no forecast overspend, yellow with less
+ * than half left or forecast to run out before its reset, red with 20% or less
+ * left, including spent. Provider colours still identify the lines in the
+ * panel, but in a row of rings they would read as decoration rather than as a
+ * level.
  *
  * A subscription that cannot be read is listed by name rather than drawn: an
  * empty ring means "spent", and saying that about a source that failed is the
@@ -311,15 +317,41 @@ function useSnapshot() {
 
 /**
  * Whether the row is in trouble: over the limit, or forecast to be before the
- * reset. The same test the panel's header counts with, so the ring that goes
- * amber and the number that says "needs attention" always agree.
+ * reset. The same test the panel's header counts with, so a ring that leaves
+ * green and the number that says "needs attention" always agree.
  */
 const inTrouble = (slot: SlotSnapshot): boolean =>
   slot.usedPercent !== null && (slot.usedPercent >= 100 || slot.hitDay !== null);
 
-/** The displayed remaining share, shared by the row and the strip's sort order. */
+/** The displayed remaining share, shared by the row, ring and strip's sort order. */
 const remainingPercent = (slot: SlotSnapshot): number =>
   Math.max(0, 100 - (slot.usedPercent ?? 0));
+
+type RingState = 'good' | 'watch' | 'critical';
+
+/**
+ * Remaining-share bands with the pace forecast as a second reason to watch.
+ * Red is a hard low-allowance floor (including spent); yellow covers the middle
+ * band and anything projected to run out early; green means comfortable.
+ */
+function ringState(slot: SlotSnapshot): RingState {
+  const remaining = remainingPercent(slot);
+  if (remaining <= 20) return 'critical';
+  if (remaining <= 50 || inTrouble(slot)) return 'watch';
+  return 'good';
+}
+
+const RING_COLOR: Record<RingState, string> = {
+  good: 'var(--success)',
+  watch: 'var(--warning)',
+  critical: 'var(--destructive)',
+};
+
+const RING_TEXT: Record<RingState, string> = {
+  good: 'var(--foreground)',
+  watch: 'var(--warning-text)',
+  critical: 'var(--destructive-text, var(--destructive, #dc2626))',
+};
 
 /**
  * One subscription's ring.
@@ -332,10 +364,10 @@ const remainingPercent = (slot: SlotSnapshot): number =>
 function Ring({ slot }: { slot: SlotSnapshot }) {
   const used = Math.max(0, Math.min(100, slot.usedPercent ?? 0));
   const remaining = 100 - used;
-  const warn = inTrouble(slot);
-  // A slot in trouble is amber whatever colour its line has in the chart: the
-  // one thing worth spotting at a glance has to beat the series palette.
-  const color = warn ? 'var(--warning)' : seriesColor(slot.index);
+  // Every ring uses the same green/yellow/red scale, so its colour means the
+  // same thing beside any provider and the provider palette stays on the chart.
+  const state = ringState(slot);
+  const color = RING_COLOR[state];
   const arc = remaining / 100;
   return (
     <svg
@@ -345,14 +377,17 @@ function Ring({ slot }: { slot: SlotSnapshot }) {
       aria-hidden
       style={{ display: 'block', flexShrink: 0 }}
     >
-      {/* The track is always drawn, so a spent ring still reads as a ring. */}
+      {/* The track is always drawn, so a spent ring still reads as a ring.
+          With no remaining arc to carry the colour, a spent track turns red
+          itself: leaving it neutral would hide the one ring that is certainly
+          in trouble. */}
       <circle
         cx={VIEW / 2}
         cy={VIEW / 2}
         r={RADIUS}
         fill="none"
-        stroke="currentColor"
-        strokeOpacity={0.18}
+        stroke={arc === 0 ? color : 'currentColor'}
+        strokeOpacity={arc === 0 ? 0.4 : 0.18}
         strokeWidth={STROKE}
       />
       {arc > 0 ? (
@@ -383,7 +418,7 @@ function Ring({ slot }: { slot: SlotSnapshot }) {
  * put side by side.
  */
 function Row({ slot }: { slot: SlotSnapshot }) {
-  const warn = inTrouble(slot);
+  const state = ringState(slot);
   const remaining = remainingPercent(slot);
   return (
     <span className="flex items-center gap-1.5 text-[11px] leading-tight">
@@ -393,9 +428,9 @@ function Row({ slot }: { slot: SlotSnapshot }) {
       </span>
       <span
         className="shrink-0 tabular-nums font-medium"
-        // Amber only where there is a problem, so a strip with one subscription
-        // in trouble still points at that one.
-        style={{ color: warn ? 'var(--warning-text)' : 'var(--foreground)' }}
+        // The number follows the ring's traffic light, so a single glance at
+        // the figure and the arc gives the same verdict.
+        style={{ color: RING_TEXT[state] }}
       >
         {`${remaining.toFixed(0)}% left`}
       </span>

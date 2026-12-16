@@ -33,10 +33,12 @@ It re-reads every thirty minutes, and immediately when you come back to a window
 that has been hidden. Figures are not live to the second, and the strip does not
 claim to be: the panel's Refresh button is how you ask for a measurement now.
 
-Amber marks a subscription that is over its limit or on course to be before it
-resets — the same test the panel's header counts with — so the ring that goes
-amber and the number that says "needs attention" always agree. Each ring keeps its
-chart colour otherwise, so a subscription is the same colour in both places.
+Every ring uses one green/yellow/red traffic light instead of the provider's
+chart colour: green with more than half the allowance left and no forecast
+overspend, yellow with 20–50% left or forecast to run out before the reset, and
+red with 20% or less left, including spent. A ring is never green when the
+panel's header counts that subscription as needing attention. Provider colours
+still identify each line in the panel's chart.
 
 Two things it deliberately does not do. It carries **no second fact per row**: no
 reset date, no dollars, no verdict. Those are the panel's, and adding them turns
