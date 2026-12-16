@@ -312,6 +312,10 @@ describe('the pace strip', () => {
     expect(refreshButton.className).toContain('opacity-0');
     expect(refreshButton.className).toContain('group-hover:opacity-100');
     expect(refreshButton.className).toContain('focus-visible:opacity-100');
+    // The card reserves a right gutter for the control so it never sits over a
+    // row's percentage, and stays inside the card so the sidebar cannot clip it.
+    expect(panelButton.className).toContain('pr-6');
+    expect(refreshButton.className).not.toMatch(/-(top|right)-/);
   });
 
   it('asks the server to measure again when refreshed, and shows the new reading', async () => {

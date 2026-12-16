@@ -411,6 +411,11 @@ function Row({ slot }: { slot: SlotSnapshot }) {
  * navigating to the panel. It stays invisible until the card is hovered or the
  * control is focused, so the resting widget is still only rings, names and
  * numbers — no permanent chrome for an occasional action.
+ *
+ * The control lives in a reserved right gutter inside the card. Overhanging the
+ * top-right corner is clipped by the sidebar's boundary, and floating over the
+ * rows covers the first percentage — the two facts a reader is looking at. A
+ * few pixels of width is the cheapest place to keep both unobstructed.
  */
 function Strip({
   snapshot,
@@ -450,7 +455,7 @@ function Strip({
         // No aria-label: the point of the label here would be "open the panel",
         // and naming it that way would hide the one thing the widget says — the
         // subscription names and what is left of each.
-        className="flex w-full flex-col gap-1 rounded-lg border border-border bg-background/60 px-2 py-1.5 text-left"
+        className="flex w-full flex-col gap-1 rounded-lg border border-border bg-background/60 py-1.5 pl-2 pr-6 text-left"
       >
         {notice !== null ? (
           <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
@@ -471,7 +476,7 @@ function Strip({
         disabled={refreshing}
         aria-label="Refresh subscriptions"
         title="Refresh subscriptions"
-        className={`absolute -right-2 -top-2 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60 ${
+        className={`absolute right-0.5 top-1 flex size-5 items-center justify-center rounded-md text-muted-foreground transition-opacity duration-150 hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60 ${
           refreshing
             ? 'opacity-100'
             : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
