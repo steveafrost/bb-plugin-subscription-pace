@@ -30,8 +30,18 @@ import type { PluginContentScriptContext } from '@get-bb/plugin-sdk/app';
  * is disabled. The attribute selector is the same one bb's own sidebar tests and
  * stylesheet key off, so a bb release that renames it fails this plugin's guarded
  * assertion below rather than silently drawing two bars.
+ *
+ * The framed desktop shell also insets the sidebar card from the window's
+ * bottom edge by the window-frame lip, which shows as an empty band below the
+ * strip. Dropping that lip under the sidebar and letting the panel take the
+ * freed height makes the strip sit on the window's bottom edge; the main
+ * content card keeps its own lip and frame.
  */
-const CSS = '[data-sidebar="footer"]{display:none !important}';
+const CSS = [
+  '[data-sidebar="footer"]{display:none !important}',
+  '.group\\/sidebar-wrapper{padding-bottom:0 !important}',
+  '.group\\/sidebar-wrapper[data-framed] [data-sidebar="panel"]{height:calc(var(--bb-shell-height) - var(--bb-window-frame-top)) !important}',
+].join('');
 
 export function mountHideFooter({ signal }: PluginContentScriptContext): VoidFunction {
   const style = document.createElement('style');
