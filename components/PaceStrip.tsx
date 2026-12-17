@@ -585,9 +585,9 @@ function Strip({
  * carries the attribute.
  *
  * In the rail placement this host is the sidebar's bottom grid cell, whose row
- * keeps the rail settings cell's height even when the strip has only one or two
- * rows left. Laying the strip out from the bottom of that cell pins it to the
- * sidebar's lower edge instead of leaving the spare height below it.
+ * keeps the rail settings button's height even when the strip has only one or
+ * two rows left. Centring the strip in that cell lines it up with the settings
+ * gear beside it instead of leaving the spare height below it.
  */
 export function PaceStrip() {
   const { host, visible } = useSidebarHost();
@@ -602,7 +602,7 @@ export function PaceStrip() {
         width: '100%',
         display: 'flex',
         flexDirection: 'column',
-        justifyContent: 'flex-end',
+        justifyContent: 'center',
       }}
       {...scopeProps}
     >
