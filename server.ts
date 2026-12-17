@@ -84,7 +84,7 @@ export { snapshotSchema };
 const liveRateSnapshotSchema = z.object({
   tokensPerSecond: z.number().finite().nonnegative(),
   averageTokensPerSecond: z.number().finite().nonnegative(),
-  services: z.array(z.object({
+  providers: z.array(z.object({
     providerId: z.string(),
     tokensPerSecond: z.number().finite().nonnegative(),
     averageTokensPerSecond: z.number().finite().nonnegative(),

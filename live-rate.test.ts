@@ -3,7 +3,7 @@ import {
   charsInDelta,
   createLiveRateTracker,
   createLiveRateWindow,
-  serviceLabel,
+  providerLabel,
   type LiveDeltaRow,
 } from './live-rate.js';
 
@@ -14,15 +14,15 @@ describe('live tokens per second', () => {
     expect(charsInDelta(undefined)).toBe(0);
   });
 
-  it('names a provider id for the service label', () => {
-    expect(serviceLabel('pi')).toBe('Pi');
-    expect(serviceLabel('claude-code')).toBe('Claude');
-    expect(serviceLabel('acp-hermes-forge')).toBe('Forge (Hermes)');
-    expect(serviceLabel('acp-omp')).toBe('OMP');
-    expect(serviceLabel('')).toBe('Unknown');
+  it('names a provider id for the display label', () => {
+    expect(providerLabel('pi')).toBe('Pi');
+    expect(providerLabel('claude-code')).toBe('Claude');
+    expect(providerLabel('acp-hermes-forge')).toBe('Forge (Hermes)');
+    expect(providerLabel('acp-omp')).toBe('OMP');
+    expect(providerLabel('')).toBe('Unknown');
   });
 
-  it('keeps each service rate separate while the total stays their sum', () => {
+  it('keeps each provider rate separate while the total stays their sum', () => {
     const window = createLiveRateWindow(2_000, 60_000);
     window.record(10_000, 40, 10_000, 'pi');
     window.record(10_000, 80, 10_000, 'codex');
@@ -106,7 +106,7 @@ describe('live tokens per second', () => {
     expect(later.averageTokensPerSecond).toBeCloseTo(12);
   });
 
-  it('groups live and average rates by the service each active thread runs', async () => {
+  it('groups live and average rates by the provider each active thread runs', async () => {
     const rowsByThread: Record<string, LiveDeltaRow[]> = {
       'thread-a': [{ seq: 1, createdAt: 10_000, chars: 40 }],
       'thread-b': [{ seq: 1, createdAt: 10_000, chars: 80 }],
@@ -125,7 +125,7 @@ describe('live tokens per second', () => {
 
     const snapshot = await tracker.refresh();
     expect(snapshot.tokensPerSecond).toBeCloseTo(15);
-    expect(snapshot.services).toEqual([
+    expect(snapshot.providers).toEqual([
       { providerId: 'codex', tokensPerSecond: 10, averageTokensPerSecond: 10 },
       { providerId: 'pi', tokensPerSecond: 5, averageTokensPerSecond: 5 },
     ]);

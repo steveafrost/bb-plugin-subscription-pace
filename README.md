@@ -24,15 +24,15 @@ screen: an app overlay, not a footer item you have to open. Clicking it opens th
 panel.
 
 A small block above the subscription rows shows **live tokens per second** for
-each service with a thread running in BB — Pi, Codex, Claude, and so on — so two
-different services are readable side by side. Same-service threads share a row.
-The green dot sits beside **Live** while that service streams. Hovering swaps
-every row to that service's **Average** over up to the last minute. It counts
-generated text and reasoning chunks and estimates one token per four characters.
-The live figure covers the last two seconds; the average starts from the observed
-span and stretches to a minute. The rate reserves three digits so the row does
-not shift as it ticks. With no running thread it shows **Idle**, and a failed
-read shows `— tok/s` rather than a misleading zero.
+each provider with a running thread in BB — Pi, Codex, Claude, and so on — so two
+different providers are readable side by side. Threads on the same provider share
+a row. The green dot sits beside **Live** while that provider streams. Hovering
+swaps every row to that provider's **Average** over up to the last minute. It
+counts generated text and reasoning chunks and estimates one token per four
+characters. The live figure covers the last two seconds; the average starts from
+the observed span and stretches to a minute. The rate reserves three digits so
+the row does not shift as it ticks. With no running thread it shows **Idle**, and
+a failed read shows `— tok/s` rather than a misleading zero.
 
 The arc is the remaining share, so a full ring is an untouched allowance and an
 empty one is a spent one — the same convention as the Fireworks and Token Pass

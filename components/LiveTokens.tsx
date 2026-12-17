@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRpc } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from '../server.js';
-import { serviceLabel, type LiveRateSnapshot } from '../live-rate.js';
+import { providerLabel, type LiveRateSnapshot } from '../live-rate.js';
 
 const POLL_MS = 1_000;
 
@@ -24,8 +24,8 @@ interface RateRow {
 
 /**
  * A one-line readout above the pace strip: estimated output tokens per second
- * per service currently running in bb. Hovering swaps every row's live rate for
- * that service's observed minute average.
+ * per provider currently running in bb. Hovering swaps every row's live rate for
+ * that provider's observed minute average.
  */
 export function LiveTokens() {
   const rpc = useRpc<typeof rpcContract>();
@@ -84,14 +84,14 @@ export function LiveTokens() {
         tokensPerSecond: 0,
         averageTokensPerSecond: 0,
       }]
-    : (snapshot.services ?? []).length > 0
-      ? [...snapshot.services]
-          .sort((a, b) => serviceLabel(a.providerId).localeCompare(serviceLabel(b.providerId)))
-          .map(service => ({
-            key: service.providerId,
-            label: serviceLabel(service.providerId),
-            tokensPerSecond: service.tokensPerSecond,
-            averageTokensPerSecond: service.averageTokensPerSecond,
+    : (snapshot.providers ?? []).length > 0
+      ? [...snapshot.providers]
+          .sort((a, b) => providerLabel(a.providerId).localeCompare(providerLabel(b.providerId)))
+          .map(provider => ({
+            key: provider.providerId,
+            label: providerLabel(provider.providerId),
+            tokensPerSecond: provider.tokensPerSecond,
+            averageTokensPerSecond: provider.averageTokensPerSecond,
           }))
       : [{
           key: 'idle',
@@ -121,7 +121,7 @@ export function LiveTokens() {
         return (
           <div
             key={row.key}
-            data-live-service={row.key}
+            data-live-provider={row.key}
             className="flex min-h-4 items-center gap-1.5"
           >
             <span

@@ -41,13 +41,13 @@ export interface LiveDeltaRow {
   chars: number;
 }
 
-export interface LiveRateServiceThread {
+export interface LiveRateProviderThread {
   id: string;
   providerId: string;
 }
 
 export interface LiveRateSource {
-  listActiveThreads(): Promise<LiveRateServiceThread[]>;
+  listActiveThreads(): Promise<LiveRateProviderThread[]>;
   listEvents(args: {
     threadId: string;
     afterSeq?: number;
@@ -56,7 +56,7 @@ export interface LiveRateSource {
   }): Promise<LiveDeltaRow[]>;
 }
 
-export interface LiveRateService {
+export interface LiveRateProvider {
   providerId: string;
   tokensPerSecond: number;
   averageTokensPerSecond: number;
@@ -65,8 +65,8 @@ export interface LiveRateService {
 export interface LiveRateSnapshot {
   tokensPerSecond: number;
   averageTokensPerSecond: number;
-  /** One entry per service with a thread currently running. */
-  services: LiveRateService[];
+  /** One entry per provider with a thread currently running. */
+  providers: LiveRateProvider[];
   windowMs: number;
   sampledAt: string;
 }
@@ -85,7 +85,7 @@ const SERVICE_LABELS: Record<string, string> = {
 };
 
 /** A short, human name for a provider id, without asking bb for a catalog. */
-export function serviceLabel(providerId: string): string {
+export function providerLabel(providerId: string): string {
   const id = providerId.trim();
   if (!id) return 'Unknown';
   const known = SERVICE_LABELS[id];
@@ -117,10 +117,10 @@ export function createLiveRateWindow(
   let samples: { atMs: number; chars: number; providerId: string }[] = [];
   // The earliest sample we observed bounds the first minute's average. Without
   // it a freshly started plugin would divide a few seconds of output by a full
-  // minute and understate the average until the window filled. Each service
+  // minute and understate the average until the window filled. Each provider
   // keeps its own start so a late arrival is not averaged over another's idle.
   let observedSince: number | null = null;
-  const serviceObservedSince = new Map<string, number>();
+  const providerObservedSince = new Map<string, number>();
 
   const prune = (nowMs: number) => {
     const cutoff = nowMs - retentionMs;
@@ -150,11 +150,11 @@ export function createLiveRateWindow(
       if (at <= nowMs - retentionMs) return;
       prune(nowMs);
 
-      const hadService = samples.some(sample => sample.providerId === providerId);
-      const serviceStart = hadService ? serviceObservedSince.get(providerId) : undefined;
-      serviceObservedSince.set(
+      const hadProvider = samples.some(sample => sample.providerId === providerId);
+      const providerStart = hadProvider ? providerObservedSince.get(providerId) : undefined;
+      providerObservedSince.set(
         providerId,
-        serviceStart === undefined ? at : Math.min(serviceStart, at),
+        providerStart === undefined ? at : Math.min(providerStart, at),
       );
       if (samples.length === 0 || observedSince === null) observedSince = at;
       else observedSince = Math.min(observedSince, at);
@@ -168,7 +168,7 @@ export function createLiveRateWindow(
     averageTokensPerSecond(nowMs = Date.now(), providerId?: string): number {
       const start = providerId === undefined
         ? observedSince
-        : serviceObservedSince.get(providerId) ?? null;
+        : providerObservedSince.get(providerId) ?? null;
       if (start === null) return 0;
       // Never divide by less than the live window: a single chunk should not
       // make the average spike above the rate the same chunk produced.
@@ -194,13 +194,13 @@ export function createLiveRateTracker(
   const now = options?.now ?? Date.now;
   const window = createLiveRateWindow(windowMs, averageWindowMs);
   const cursors = new Map<string, number>();
-  const activeServices = new Set<string>();
+  const activeProviders = new Set<string>();
   let inflight: Promise<LiveRateSnapshot> | null = null;
 
   const snapshot = (nowMs: number): LiveRateSnapshot => ({
     tokensPerSecond: window.tokensPerSecond(nowMs),
     averageTokensPerSecond: window.averageTokensPerSecond(nowMs),
-    services: [...activeServices]
+    providers: [...activeProviders]
       .sort((a, b) => a.localeCompare(b))
       .map(providerId => ({
         providerId,
@@ -213,8 +213,8 @@ export function createLiveRateTracker(
 
   const run = async (nowMs: number): Promise<LiveRateSnapshot> => {
     const threads = await source.listActiveThreads();
-    activeServices.clear();
-    for (const thread of threads) activeServices.add(thread.providerId || 'unknown');
+    activeProviders.clear();
+    for (const thread of threads) activeProviders.add(thread.providerId || 'unknown');
     let failedThreads = 0;
     let lastError: unknown = null;
 

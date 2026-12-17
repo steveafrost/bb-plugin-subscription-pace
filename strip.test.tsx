@@ -119,7 +119,7 @@ const strip = async (
         getLiveRate: () => ({
           tokensPerSecond: 0,
           averageTokensPerSecond: 0,
-          services: [],
+          providers: [],
           windowMs: 2_000,
           sampledAt: '2026-12-17T00:00:00.000Z',
         }),
@@ -539,13 +539,13 @@ describe('the pace strip', () => {
     offscreen.remove();
   });
 
-  it('shows the live token rate and service above the subscription rows', async () => {
+  it('shows the live token rate and provider above the subscription rows', async () => {
     const view = await strip({
       getSnapshot: () => snapshot([slot({ index: 0 })]),
       getLiveRate: () => ({
         tokensPerSecond: 128.4,
         averageTokensPerSecond: 37.2,
-        services: [{ providerId: 'pi', tokensPerSecond: 128.4, averageTokensPerSecond: 37.2 }],
+        providers: [{ providerId: 'pi', tokensPerSecond: 128.4, averageTokensPerSecond: 37.2 }],
         windowMs: 2_000,
         sampledAt: '2026-12-17T00:00:00.000Z',
       }),
@@ -559,7 +559,7 @@ describe('the pace strip', () => {
     expect(live.compareDocumentPosition(pace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(rate.closest('[data-live-tokens-per-second]')).toBe(live);
 
-    const row = live.querySelector<HTMLElement>('[data-live-service="pi"]')!;
+    const row = live.querySelector<HTMLElement>('[data-live-provider="pi"]')!;
     expect(row).not.toBeNull();
     expect(row.querySelector('span')?.textContent).toBe('Pi');
     const resting = row.querySelector<HTMLElement>('[data-live-live]')!;
@@ -582,13 +582,13 @@ describe('the pace strip', () => {
       .toContain('Pi: live 128 tok/s, average over the last minute 37 tok/s');
   });
 
-  it('shows every active service on its own row, sorted by service name', async () => {
+  it('shows every active provider on its own row, sorted by provider name', async () => {
     const view = await strip({
       getSnapshot: () => snapshot([slot({ index: 0 })]),
       getLiveRate: () => ({
         tokensPerSecond: 170.4,
         averageTokensPerSecond: 122.4,
-        services: [
+        providers: [
           { providerId: 'pi', tokensPerSecond: 50.4, averageTokensPerSecond: 41.2 },
           { providerId: 'acp-hermes-forge', tokensPerSecond: 0, averageTokensPerSecond: 12.4 },
           { providerId: 'codex', tokensPerSecond: 120, averageTokensPerSecond: 68.8 },
@@ -599,8 +599,8 @@ describe('the pace strip', () => {
     });
     await view.findByText('Vercel Token Pass');
     const live = sidebar.querySelector<HTMLElement>('[data-live-tokens-per-second]')!;
-    const rows = Array.from(live.querySelectorAll<HTMLElement>('[data-live-service]'));
-    expect(rows.map(row => row.dataset.liveService))
+    const rows = Array.from(live.querySelectorAll<HTMLElement>('[data-live-provider]'));
+    expect(rows.map(row => row.dataset.liveProvider))
       .toEqual(['codex', 'acp-hermes-forge', 'pi']);
     expect(rows.map(row => row.querySelector('span')?.textContent))
       .toEqual(['Codex', 'Forge (Hermes)', 'Pi']);
@@ -610,11 +610,11 @@ describe('the pace strip', () => {
       .toBe(true);
   });
 
-  it('shows Idle when no service is running', async () => {
+  it('shows Idle when no provider is running', async () => {
     const view = await stripWith(snapshot([slot({ index: 0 })]));
     await view.findByText('Vercel Token Pass');
     const live = sidebar.querySelector<HTMLElement>('[data-live-tokens-per-second]')!;
-    const row = live.querySelector<HTMLElement>('[data-live-service="idle"]')!;
+    const row = live.querySelector<HTMLElement>('[data-live-provider="idle"]')!;
     expect(row.querySelector('span')?.textContent).toBe('Idle');
     expect(row.querySelector('[data-live-live]')?.textContent).toBe('0 tok/s');
   });
@@ -627,7 +627,7 @@ describe('the pace strip', () => {
     const getLiveRate = vi.fn(() => Promise.resolve({
       tokensPerSecond: rate,
       averageTokensPerSecond: average,
-      services: [],
+      providers: [],
       windowMs: 2_000,
       sampledAt: '2026-12-17T00:00:00.000Z',
     }));

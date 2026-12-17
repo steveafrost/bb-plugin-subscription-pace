@@ -100,7 +100,7 @@ describe('snapshot schema', () => {
     const live = {
       tokensPerSecond: 42.5,
       averageTokensPerSecond: 31.8,
-      services: [
+      providers: [
         { providerId: 'codex', tokensPerSecond: 20, averageTokensPerSecond: 15.5 },
         { providerId: 'pi', tokensPerSecond: 22.5, averageTokensPerSecond: 16.3 },
       ],
@@ -113,7 +113,7 @@ describe('snapshot schema', () => {
     expect(() => liveRateSnapshotSchema.parse({ ...live, averageTokensPerSecond: -1 })).toThrow();
     expect(() => liveRateSnapshotSchema.parse({
       ...live,
-      services: [{ providerId: 'pi', tokensPerSecond: -1, averageTokensPerSecond: 0 }],
+      providers: [{ providerId: 'pi', tokensPerSecond: -1, averageTokensPerSecond: 0 }],
     })).toThrow();
   });
 });
