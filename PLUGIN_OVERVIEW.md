@@ -30,7 +30,8 @@ rings rather than drawn as an empty one, since an empty ring means "spent".
 
 A small **live token-rate line** sits above those rings: estimated output tokens
 per second from streaming text and reasoning across active threads over the last
-two seconds, with the observed minute average beside it.
+two seconds. Hovering it reveals the average over up to the last minute in the
+same spot.
 
 The strip is an app overlay, and a content script hides BB's own sidebar footer row
 to give it the space. That row holds the built-in Settings / mobile / report-bug

@@ -73,7 +73,7 @@ export function LiveTokens() {
   const active = snapshot !== null && rate > 0.05;
   const missing = failed || snapshot === null;
   const text = missing ? '— tok/s' : formatLiveRate(rate);
-  const averageText = missing ? '—' : formatRateNumber(average);
+  const averageText = missing ? '— tok/s' : formatLiveRate(average);
   const label = failed
     ? 'Live token speed and recent average are unavailable.'
     : snapshot === null
@@ -86,8 +86,7 @@ export function LiveTokens() {
     <div
       data-live-tokens-per-second=""
       aria-label={label}
-      title={label}
-      className="mx-2 flex w-[calc(100%-1rem)] shrink-0 items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-[11px] leading-tight"
+      className="group/live mx-2 flex w-[calc(100%-1rem)] shrink-0 items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-[11px] leading-tight"
     >
       <span
         aria-hidden
@@ -97,20 +96,27 @@ export function LiveTokens() {
           opacity: active ? 1 : 0.6,
         }}
       />
-      <span style={{ color: 'var(--muted-foreground)' }}>Live</span>
-      <span
-        className="tabular-nums font-medium"
-        style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}
-      >
-        {text}
+      <span className="group-hover/live:hidden ml-auto flex items-center gap-1.5 whitespace-nowrap">
+        <span style={{ color: 'var(--muted-foreground)' }}>Live</span>
+        <span
+          className="tabular-nums font-medium"
+          style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}
+        >
+          {text}
+        </span>
       </span>
       <span
         data-live-average=""
-        className="ml-auto flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums"
+        className="group-hover/live:flex ml-auto hidden shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums"
         style={{ color: 'var(--muted-foreground)' }}
       >
         <span>avg</span>
-        <span>{averageText}</span>
+        <span
+          className="font-medium"
+          style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}
+        >
+          {averageText}
+        </span>
       </span>
     </div>
   );
