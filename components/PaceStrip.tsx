@@ -577,11 +577,17 @@ function Strip({
  * every class on the strip is inert and the widget degrades to unstyled text, so
  * they are required rather than decorative.
  *
- * Its width is inline for two reasons. The row it joins is a flex container, so
- * a plain div shrinks to its content there and the strip drew itself at 182px
- * inside a 267px sidebar. And the scope attributes are matched as ancestors, so
- * a utility class on this element would not apply to the element itself — the
- * one case where a class cannot be used is the node that carries the attribute.
+ * Its width and layout are inline for two reasons. The row it joins is a flex
+ * container, so a plain div shrinks to its content there and the strip drew
+ * itself at 182px inside a 267px sidebar. And the scope attributes are matched
+ * as ancestors, so a utility class on this element would not apply to the
+ * element itself — the one case where a class cannot be used is the node that
+ * carries the attribute.
+ *
+ * In the rail placement this host is the sidebar's bottom grid cell, whose row
+ * keeps the rail settings cell's height even when the strip has only one or two
+ * rows left. Laying the strip out from the bottom of that cell pins it to the
+ * sidebar's lower edge instead of leaving the spare height below it.
  */
 export function PaceStrip() {
   const { host, visible } = useSidebarHost();
@@ -590,7 +596,16 @@ export function PaceStrip() {
 
   if (host === null || !visible) return null;
   return createPortal(
-    <div data-subscription-pace-strip="" style={{ width: '100%' }} {...scopeProps}>
+    <div
+      data-subscription-pace-strip=""
+      style={{
+        width: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'flex-end',
+      }}
+      {...scopeProps}
+    >
       <Strip snapshot={snapshot} failed={failed} refreshing={refreshing} onRefresh={refresh} />
     </div>,
     host,
