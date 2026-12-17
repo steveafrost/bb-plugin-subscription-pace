@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRpc } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from '../server.js';
-import type { LiveRateSnapshot } from '../live-rate.js';
+import { serviceLabel, type LiveRateSnapshot } from '../live-rate.js';
 
 const POLL_MS = 1_000;
 
@@ -15,9 +15,17 @@ export function formatLiveRate(tokensPerSecond: number): string {
   return `${formatRateNumber(tokensPerSecond)} tok/s`;
 }
 
+interface RateRow {
+  key: string;
+  label: string;
+  tokensPerSecond: number;
+  averageTokensPerSecond: number;
+}
+
 /**
  * A one-line readout above the pace strip: estimated output tokens per second
- * across every thread currently streaming in bb.
+ * per service currently running in bb. Hovering swaps every row's live rate for
+ * that service's observed minute average.
  */
 export function LiveTokens() {
   const rpc = useRpc<typeof rpcContract>();
@@ -68,56 +76,92 @@ export function LiveTokens() {
     };
   }, [rpc]);
 
-  const rate = snapshot?.tokensPerSecond ?? 0;
-  const average = snapshot?.averageTokensPerSecond ?? 0;
-  const active = snapshot !== null && rate > 0.05;
   const missing = failed || snapshot === null;
-  const text = missing ? '— tok/s' : formatLiveRate(rate);
-  const averageText = missing ? '— tok/s' : formatLiveRate(average);
+  const rows: RateRow[] = missing
+    ? [{
+        key: 'unavailable',
+        label: '—',
+        tokensPerSecond: 0,
+        averageTokensPerSecond: 0,
+      }]
+    : (snapshot.services ?? []).length > 0
+      ? [...snapshot.services]
+          .sort((a, b) => serviceLabel(a.providerId).localeCompare(serviceLabel(b.providerId)))
+          .map(service => ({
+            key: service.providerId,
+            label: serviceLabel(service.providerId),
+            tokensPerSecond: service.tokensPerSecond,
+            averageTokensPerSecond: service.averageTokensPerSecond,
+          }))
+      : [{
+          key: 'idle',
+          label: 'Idle',
+          tokensPerSecond: snapshot.tokensPerSecond,
+          averageTokensPerSecond: snapshot.averageTokensPerSecond,
+        }];
+
   const label = failed
     ? 'Live token speed and recent average are unavailable.'
     : snapshot === null
       ? 'Reading live token speed.'
-      : active
-        ? `Live output speed: ${formatLiveRate(rate)}; average over the last minute: ${formatLiveRate(average)}. Estimated from streaming text in active threads.`
-        : `No model output is streaming right now. Average over the last minute: ${formatLiveRate(average)}.`;
+      : `${rows.map(row => `${row.label}: live ${formatLiveRate(row.tokensPerSecond)}, average over the last minute ${formatLiveRate(row.averageTokensPerSecond)}`).join('; ')}. Estimated from streaming text in active threads. Hover to show the average.`;
 
   return (
     <div
       data-live-tokens-per-second=""
       aria-label={label}
-      className="group/live mx-2 flex w-[calc(100%-1rem)] shrink-0 items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-[11px] leading-tight"
+      className="group/live mx-2 flex w-[calc(100%-1rem)] shrink-0 flex-col gap-0.5 px-2 pt-1.5 pb-0.5 text-[11px] leading-tight"
     >
-      <span
-        aria-hidden
-        className="size-1.5 shrink-0 rounded-full"
-        style={{
-          background: active ? 'var(--success)' : 'var(--muted-foreground)',
-          opacity: active ? 1 : 0.6,
-        }}
-      />
-      <span className="group-hover/live:hidden ml-auto flex items-center gap-1.5 whitespace-nowrap">
-        <span style={{ color: 'var(--muted-foreground)' }}>Live</span>
-        <span
-          className="tabular-nums font-medium"
-          style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}
-        >
-          {text}
-        </span>
-      </span>
-      <span
-        data-live-average=""
-        className="group-hover/live:flex ml-auto hidden shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums"
-        style={{ color: 'var(--muted-foreground)' }}
-      >
-        <span>Average</span>
-        <span
-          className="font-medium"
-          style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}
-        >
-          {averageText}
-        </span>
-      </span>
+      {rows.map(row => {
+        const active = !missing && row.tokensPerSecond > 0.05;
+        const liveText = missing ? '— tok/s' : formatLiveRate(row.tokensPerSecond);
+        const averageText = missing
+          ? '— tok/s'
+          : formatLiveRate(row.averageTokensPerSecond);
+        return (
+          <div
+            key={row.key}
+            data-live-service={row.key}
+            className="flex min-h-4 items-center gap-1.5"
+          >
+            <span
+              className="min-w-0 flex-1 truncate"
+              style={{ color: 'var(--muted-foreground)' }}
+            >
+              {row.label}
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+              <span
+                aria-hidden
+                className="size-1.5 shrink-0 rounded-full"
+                style={{
+                  background: active ? 'var(--success)' : 'var(--muted-foreground)',
+                  opacity: active ? 1 : 0.6,
+                }}
+              />
+              <span
+                className="w-[7ch]"
+                style={{ color: 'var(--muted-foreground)' }}
+              >
+                <span className="group-hover/live:hidden">Live</span>
+                <span className="hidden group-hover/live:inline">Average</span>
+              </span>
+              <span
+                data-live-rate=""
+                className="w-[9ch] text-right tabular-nums font-medium"
+                style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}
+              >
+                <span data-live-live="" className="group-hover/live:hidden">
+                  {liveText}
+                </span>
+                <span data-live-average="" className="hidden group-hover/live:inline">
+                  {averageText}
+                </span>
+              </span>
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

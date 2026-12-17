@@ -41,8 +41,13 @@ export interface LiveDeltaRow {
   chars: number;
 }
 
+export interface LiveRateServiceThread {
+  id: string;
+  providerId: string;
+}
+
 export interface LiveRateSource {
-  listActiveThreads(): Promise<{ id: string }[]>;
+  listActiveThreads(): Promise<LiveRateServiceThread[]>;
   listEvents(args: {
     threadId: string;
     afterSeq?: number;
@@ -51,11 +56,52 @@ export interface LiveRateSource {
   }): Promise<LiveDeltaRow[]>;
 }
 
+export interface LiveRateService {
+  providerId: string;
+  tokensPerSecond: number;
+  averageTokensPerSecond: number;
+}
+
 export interface LiveRateSnapshot {
   tokensPerSecond: number;
   averageTokensPerSecond: number;
+  /** One entry per service with a thread currently running. */
+  services: LiveRateService[];
   windowMs: number;
   sampledAt: string;
+}
+
+const SERVICE_LABELS: Record<string, string> = {
+  pi: 'Pi',
+  codex: 'Codex',
+  'claude-code': 'Claude',
+  opencode: 'OpenCode',
+  cursor: 'Cursor',
+  muse: 'Muse',
+  flare: 'Flare',
+  'acp-omp': 'OMP',
+  'acp-antigravity': 'Antigravity',
+  'acp-hermes-agent': 'Hermes Agent',
+};
+
+/** A short, human name for a provider id, without asking bb for a catalog. */
+export function serviceLabel(providerId: string): string {
+  const id = providerId.trim();
+  if (!id) return 'Unknown';
+  const known = SERVICE_LABELS[id];
+  if (known) return known;
+
+  const capitalize = (word: string) =>
+    word === 'omp' ? 'OMP' : `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
+  if (id.startsWith('acp-hermes-')) {
+    const suffix = id.slice('acp-hermes-'.length);
+    const name = suffix.split(/[-_]+/).filter(Boolean).map(capitalize).join(' ');
+    return name ? `${name} (Hermes)` : 'Hermes';
+  }
+  const base = id.startsWith('acp-') ? id.slice(4) : id;
+  const label = base.split(/[-_]+/).filter(Boolean).map(capitalize).join(' ');
+  return label || 'Unknown';
 }
 
 export function charsInDelta(value: unknown): number {
@@ -68,24 +114,28 @@ export function createLiveRateWindow(
   averageWindowMs = LIVE_AVG_WINDOW_MS,
 ) {
   const retentionMs = Math.max(windowMs, averageWindowMs);
-  let samples: { atMs: number; chars: number }[] = [];
+  let samples: { atMs: number; chars: number; providerId: string }[] = [];
   // The earliest sample we observed bounds the first minute's average. Without
   // it a freshly started plugin would divide a few seconds of output by a full
-  // minute and understate the average until the window filled.
+  // minute and understate the average until the window filled. Each service
+  // keeps its own start so a late arrival is not averaged over another's idle.
   let observedSince: number | null = null;
+  const serviceObservedSince = new Map<string, number>();
 
   const prune = (nowMs: number) => {
     const cutoff = nowMs - retentionMs;
     if (samples.length > 0 && samples[0]!.atMs <= cutoff) {
       samples = samples.filter(sample => sample.atMs > cutoff);
+      if (samples.length === 0) observedSince = null;
     }
   };
 
-  const rateOver = (nowMs: number, spanMs: number): number => {
+  const rateOver = (nowMs: number, spanMs: number, providerId?: string): number => {
     prune(nowMs);
     const cutoff = nowMs - spanMs;
     let chars = 0;
     for (const sample of samples) {
+      if (providerId !== undefined && sample.providerId !== providerId) continue;
       if (sample.atMs >= cutoff) chars += sample.chars;
     }
     if (chars <= 0) return 0;
@@ -93,25 +143,37 @@ export function createLiveRateWindow(
   };
 
   return {
-    record(atMs: number, chars: number, nowMs = Date.now()): void {
+    record(atMs: number, chars: number, nowMs = Date.now(), providerId = 'unknown'): void {
       if (!Number.isFinite(atMs) || !Number.isFinite(chars) || chars <= 0) return;
       // Clamp a slightly future event timestamp so it cannot outlive its window.
       const at = Math.min(atMs, nowMs);
       if (at <= nowMs - retentionMs) return;
-      observedSince = observedSince === null ? at : Math.min(observedSince, at);
-      samples.push({ atMs: at, chars });
-      samples.sort((a, b) => a.atMs - b.atMs);
       prune(nowMs);
+
+      const hadService = samples.some(sample => sample.providerId === providerId);
+      const serviceStart = hadService ? serviceObservedSince.get(providerId) : undefined;
+      serviceObservedSince.set(
+        providerId,
+        serviceStart === undefined ? at : Math.min(serviceStart, at),
+      );
+      if (samples.length === 0 || observedSince === null) observedSince = at;
+      else observedSince = Math.min(observedSince, at);
+
+      samples.push({ atMs: at, chars, providerId });
+      samples.sort((a, b) => a.atMs - b.atMs);
     },
-    tokensPerSecond(nowMs = Date.now()): number {
-      return rateOver(nowMs, windowMs);
+    tokensPerSecond(nowMs = Date.now(), providerId?: string): number {
+      return rateOver(nowMs, windowMs, providerId);
     },
-    averageTokensPerSecond(nowMs = Date.now()): number {
-      if (observedSince === null) return 0;
+    averageTokensPerSecond(nowMs = Date.now(), providerId?: string): number {
+      const start = providerId === undefined
+        ? observedSince
+        : serviceObservedSince.get(providerId) ?? null;
+      if (start === null) return 0;
       // Never divide by less than the live window: a single chunk should not
       // make the average spike above the rate the same chunk produced.
-      const observedMs = Math.min(averageWindowMs, Math.max(windowMs, nowMs - observedSince));
-      return rateOver(nowMs, observedMs);
+      const observedMs = Math.min(averageWindowMs, Math.max(windowMs, nowMs - start));
+      return rateOver(nowMs, observedMs, providerId);
     },
   };
 }
@@ -132,22 +194,33 @@ export function createLiveRateTracker(
   const now = options?.now ?? Date.now;
   const window = createLiveRateWindow(windowMs, averageWindowMs);
   const cursors = new Map<string, number>();
+  const activeServices = new Set<string>();
   let inflight: Promise<LiveRateSnapshot> | null = null;
 
   const snapshot = (nowMs: number): LiveRateSnapshot => ({
     tokensPerSecond: window.tokensPerSecond(nowMs),
     averageTokensPerSecond: window.averageTokensPerSecond(nowMs),
+    services: [...activeServices]
+      .sort((a, b) => a.localeCompare(b))
+      .map(providerId => ({
+        providerId,
+        tokensPerSecond: window.tokensPerSecond(nowMs, providerId),
+        averageTokensPerSecond: window.averageTokensPerSecond(nowMs, providerId),
+      })),
     windowMs,
     sampledAt: new Date(nowMs).toISOString(),
   });
 
   const run = async (nowMs: number): Promise<LiveRateSnapshot> => {
     const threads = await source.listActiveThreads();
+    activeServices.clear();
+    for (const thread of threads) activeServices.add(thread.providerId || 'unknown');
     let failedThreads = 0;
     let lastError: unknown = null;
 
     for (const thread of threads) {
       try {
+        const providerId = thread.providerId || 'unknown';
         const cursor = cursors.get(thread.id);
         if (cursor === undefined) {
           // New to us: read the latest page backwards, keep only events still
@@ -161,7 +234,7 @@ export function createLiveRateTracker(
           for (const row of recent) {
             if (row.seq > newest) newest = row.seq;
             if (row.createdAt > nowMs - retentionMs) {
-              window.record(row.createdAt, row.chars, nowMs);
+              window.record(row.createdAt, row.chars, nowMs, providerId);
             }
           }
           cursors.set(thread.id, newest);
@@ -186,7 +259,7 @@ export function createLiveRateTracker(
               advanced = true;
             }
             if (row.createdAt > nowMs - retentionMs) {
-              window.record(row.createdAt, row.chars, nowMs);
+              window.record(row.createdAt, row.chars, nowMs, providerId);
             }
           }
           if (!advanced || rows.length < EVENT_PAGE_LIMIT) break;
@@ -232,7 +305,7 @@ export function createBbLiveRateSource(bb: BbPluginApi): LiveRateSource {
       return rows
         .filter(row => (row.status === 'active' || row.status === 'starting')
           && !row.archivedAt && !row.deletedAt)
-        .map(row => ({ id: row.id }));
+        .map(row => ({ id: row.id, providerId: row.providerId || 'unknown' }));
     },
     async listEvents({ threadId, afterSeq, order, limit }) {
       const rows = await bb.sdk.threads.events.list({

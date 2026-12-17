@@ -3,6 +3,7 @@ import {
   charsInDelta,
   createLiveRateTracker,
   createLiveRateWindow,
+  serviceLabel,
   type LiveDeltaRow,
 } from './live-rate.js';
 
@@ -11,6 +12,26 @@ describe('live tokens per second', () => {
     expect(charsInDelta('four')).toBe(4);
     expect(charsInDelta('a😀')).toBe(2);
     expect(charsInDelta(undefined)).toBe(0);
+  });
+
+  it('names a provider id for the service label', () => {
+    expect(serviceLabel('pi')).toBe('Pi');
+    expect(serviceLabel('claude-code')).toBe('Claude');
+    expect(serviceLabel('acp-hermes-forge')).toBe('Forge (Hermes)');
+    expect(serviceLabel('acp-omp')).toBe('OMP');
+    expect(serviceLabel('')).toBe('Unknown');
+  });
+
+  it('keeps each service rate separate while the total stays their sum', () => {
+    const window = createLiveRateWindow(2_000, 60_000);
+    window.record(10_000, 40, 10_000, 'pi');
+    window.record(10_000, 80, 10_000, 'codex');
+
+    expect(window.tokensPerSecond(10_000, 'pi')).toBeCloseTo(5);
+    expect(window.tokensPerSecond(10_000, 'codex')).toBeCloseTo(10);
+    expect(window.tokensPerSecond(10_000)).toBeCloseTo(15);
+    expect(window.averageTokensPerSecond(10_000, 'pi')).toBeCloseTo(5);
+    expect(window.averageTokensPerSecond(10_000, 'codex')).toBeCloseTo(10);
   });
 
   it('turns characters over the trailing window into tokens per second', () => {
@@ -43,7 +64,7 @@ describe('live tokens per second', () => {
       { seq: 2, createdAt: 10_500, chars: 40 },
     ];
     const tracker = createLiveRateTracker({
-      listActiveThreads: async () => [{ id: 'thread-a' }],
+      listActiveThreads: async () => [{ id: 'thread-a', providerId: 'pi' }],
       listEvents: async ({ order, afterSeq, limit }) => {
         if (order === 'desc') return [...rows].reverse().slice(0, limit);
         return rows.filter(row => afterSeq === undefined || row.seq > afterSeq).slice(0, limit);
@@ -63,7 +84,7 @@ describe('live tokens per second', () => {
     let nowMs = 11_000;
     const calls: Array<number | undefined> = [];
     const tracker = createLiveRateTracker({
-      listActiveThreads: async () => [{ id: 'thread-a' }],
+      listActiveThreads: async () => [{ id: 'thread-a', providerId: 'pi' }],
       listEvents: async ({ order, afterSeq, limit }) => {
         calls.push(afterSeq);
         if (order === 'desc') return [...rows].reverse().slice(0, limit);
@@ -83,5 +104,30 @@ describe('live tokens per second', () => {
     const later = await tracker.refresh();
     expect(later.tokensPerSecond).toBeCloseTo(10);
     expect(later.averageTokensPerSecond).toBeCloseTo(12);
+  });
+
+  it('groups live and average rates by the service each active thread runs', async () => {
+    const rowsByThread: Record<string, LiveDeltaRow[]> = {
+      'thread-a': [{ seq: 1, createdAt: 10_000, chars: 40 }],
+      'thread-b': [{ seq: 1, createdAt: 10_000, chars: 80 }],
+    };
+    const tracker = createLiveRateTracker({
+      listActiveThreads: async () => [
+        { id: 'thread-a', providerId: 'pi' },
+        { id: 'thread-b', providerId: 'codex' },
+      ],
+      listEvents: async ({ threadId, order, afterSeq, limit }) => {
+        const rows = rowsByThread[threadId] ?? [];
+        if (order === 'desc') return [...rows].reverse().slice(0, limit);
+        return rows.filter(row => afterSeq === undefined || row.seq > afterSeq).slice(0, limit);
+      },
+    }, { now: () => 10_000 });
+
+    const snapshot = await tracker.refresh();
+    expect(snapshot.tokensPerSecond).toBeCloseTo(15);
+    expect(snapshot.services).toEqual([
+      { providerId: 'codex', tokensPerSecond: 10, averageTokensPerSecond: 10 },
+      { providerId: 'pi', tokensPerSecond: 5, averageTokensPerSecond: 5 },
+    ]);
   });
 });

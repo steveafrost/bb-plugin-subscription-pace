@@ -100,6 +100,10 @@ describe('snapshot schema', () => {
     const live = {
       tokensPerSecond: 42.5,
       averageTokensPerSecond: 31.8,
+      services: [
+        { providerId: 'codex', tokensPerSecond: 20, averageTokensPerSecond: 15.5 },
+        { providerId: 'pi', tokensPerSecond: 22.5, averageTokensPerSecond: 16.3 },
+      ],
       windowMs: 2_000,
       sampledAt: '2026-12-17T00:00:00.000Z',
     };
@@ -107,5 +111,9 @@ describe('snapshot schema', () => {
     expect(() => liveRateSnapshotSchema.parse({ ...live, extra: true })).toThrow();
     expect(() => liveRateSnapshotSchema.parse({ ...live, tokensPerSecond: -1 })).toThrow();
     expect(() => liveRateSnapshotSchema.parse({ ...live, averageTokensPerSecond: -1 })).toThrow();
+    expect(() => liveRateSnapshotSchema.parse({
+      ...live,
+      services: [{ providerId: 'pi', tokensPerSecond: -1, averageTokensPerSecond: 0 }],
+    })).toThrow();
   });
 });
