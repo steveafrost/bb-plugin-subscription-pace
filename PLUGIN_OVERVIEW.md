@@ -28,6 +28,10 @@ no dollars, no reset date, no verdict — because the panel is where things are 
 rather than glanced at. A subscription that could not be read is named beneath the
 rings rather than drawn as an empty one, since an empty ring means "spent".
 
+A small **live token-rate line** sits above those rings: estimated output tokens
+per second from streaming text and reasoning across active threads, averaged over
+the last two seconds.
+
 The strip is an app overlay, and a content script hides BB's own sidebar footer row
 to give it the space. That row holds the built-in Settings / mobile / report-bug
 buttons and every other plugin's footer icons; they stay reachable from the command

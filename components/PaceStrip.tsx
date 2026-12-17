@@ -5,6 +5,7 @@ import type { rpcContract } from '../server.js';
 import type { SlotSnapshot, Snapshot } from '../collector.js';
 import { usePortalScopeProps } from '../lib/portal-scope.js';
 import { Icon } from './ui/icon.js';
+import { LiveTokens } from './LiveTokens.js';
 
 /**
  * The always-on pace strip: one ring per readable subscription, and almost no
@@ -556,7 +557,7 @@ function Strip({
         : null;
 
   return (
-    <div className="group/strip relative mx-2 w-[calc(100%-1rem)] shrink-0">
+    <div data-pace-strip="" className="group/strip relative mx-2 w-[calc(100%-1rem)] shrink-0">
       <button
         type="button"
         onClick={() => navigate.toPluginPanel('subscription-pace')}
@@ -665,6 +666,7 @@ export function PaceStrip() {
       }}
       {...scopeProps}
     >
+      <LiveTokens />
       <Strip snapshot={snapshot} failed={failed} refreshing={refreshing} onRefresh={refresh} style={style} />
     </div>,
     host,

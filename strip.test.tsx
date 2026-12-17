@@ -107,7 +107,20 @@ const strip = async (
   settings: Record<string, string | number | boolean> = {},
 ) => {
   const registration = await overlay();
-  return renderSlot({ component: registration.component }, {}, { settings, rpc } as never);
+  return renderSlot(
+    { component: registration.component },
+    {},
+    {
+      settings,
+      // The live rate is a second RPC beside the pace snapshot; tests that are
+      // not about it still need the call answered so the one-second poll does
+      // not fill the log with rejections.
+      rpc: {
+        getLiveRate: () => ({ tokensPerSecond: 0, windowMs: 2_000, sampledAt: '2026-12-17T00:00:00.000Z' }),
+        ...rpc,
+      },
+    } as never,
+  );
 };
 
 /**
@@ -518,6 +531,56 @@ describe('the pace strip', () => {
     expect(circlesIn(sidebar).length).toBeGreaterThan(0);
     expect(offscreen.querySelectorAll('svg')).toHaveLength(0);
     offscreen.remove();
+  });
+
+  it('shows the live token rate above the subscription rows', async () => {
+    const view = await strip({
+      getSnapshot: () => snapshot([slot({ index: 0 })]),
+      getLiveRate: () => ({
+        tokensPerSecond: 128.4,
+        windowMs: 2_000,
+        sampledAt: '2026-12-17T00:00:00.000Z',
+      }),
+    });
+    await view.findByText('Vercel Token Pass');
+    const rate = await view.findByText('128 tok/s');
+    const root = sidebar.querySelector<HTMLElement>('[data-subscription-pace-strip]')!;
+    const live = root.querySelector<HTMLElement>('[data-live-tokens-per-second]')!;
+    const pace = root.querySelector<HTMLElement>('[data-pace-strip]')!;
+    expect(live.contains(pace)).toBe(false);
+    expect(live.compareDocumentPosition(pace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rate.parentElement).toBe(live);
+  });
+
+  it('updates the live rate every second while the sidebar is visible', async () => {
+    vi.useFakeTimers();
+    let rate = 80;
+    const getSnapshot = vi.fn(() => Promise.resolve(snapshot([slot({ index: 0 })])));
+    const getLiveRate = vi.fn(() => Promise.resolve({
+      tokensPerSecond: rate,
+      windowMs: 2_000,
+      sampledAt: '2026-12-17T00:00:00.000Z',
+    }));
+    const view = await strip({ getSnapshot, getLiveRate });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(view.getByText('80 tok/s')).toBeTruthy();
+    expect(getLiveRate).toHaveBeenCalledTimes(1);
+
+    rate = 156;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(view.getByText('156 tok/s')).toBeTruthy();
+    expect(getLiveRate).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a dash rather than a zero rate when the live read fails', async () => {
+    const view = await strip({
+      getSnapshot: () => snapshot([slot({ index: 0 })]),
+      getLiveRate: () => Promise.reject(new Error('offline')),
+    });
+    await view.findByText('Vercel Token Pass');
+    expect(await view.findByText('— tok/s')).toBeTruthy();
+    expect(sidebar.querySelector('[data-live-tokens-per-second]')?.getAttribute('title'))
+      .toContain('unavailable');
   });
 
   it('hides itself in a rail rather than squashing a row into it', async () => {

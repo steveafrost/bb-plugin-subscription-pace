@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { snapshotSchema } from './server.js';
+import { liveRateSnapshotSchema, snapshotSchema } from './server.js';
 import type { SlotSnapshot } from './collector.js';
 
 /**
@@ -94,5 +94,12 @@ describe('snapshot schema', () => {
   it('rejects a snapshot shaped like an earlier version of this plugin', () => {
     expect(() => snapshotSchema.parse({ ...snapshot, slots: [{ ...slot, staleSince: undefined }] }))
       .toThrow();
+  });
+
+  it('carries the live token rate tuple without dropping its window', () => {
+    const live = { tokensPerSecond: 42.5, windowMs: 2_000, sampledAt: '2026-12-17T00:00:00.000Z' };
+    expect(liveRateSnapshotSchema.parse(live)).toEqual(live);
+    expect(() => liveRateSnapshotSchema.parse({ ...live, extra: true })).toThrow();
+    expect(() => liveRateSnapshotSchema.parse({ ...live, tokensPerSecond: -1 })).toThrow();
   });
 });

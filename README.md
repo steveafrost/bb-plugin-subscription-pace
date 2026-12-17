@@ -23,6 +23,11 @@ subscription** and the percentage of that allowance still left. It is always on
 screen: an app overlay, not a footer item you have to open. Clicking it opens the
 panel.
 
+A small line above the subscription rows shows **live tokens per second** across
+every thread streaming in BB. It counts generated text and reasoning chunks,
+estimates one token per four characters, and averages the last two seconds. A
+failed read shows `— tok/s` rather than a misleading zero.
+
 The arc is the remaining share, so a full ring is an untouched allowance and an
 empty one is a spent one — the same convention as the Fireworks and Token Pass
 widgets this follows, and the reason it is not the other way round: filling with
