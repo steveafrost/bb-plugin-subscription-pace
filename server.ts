@@ -12,6 +12,7 @@ import { createAntigravityMonitor } from './sources/antigravity-usage.js';
 import { createSampleStore } from './sources/opencode-history.js';
 import { createSlotStore, kindChoices, type SlotValues } from './slots-store.js';
 import { createBbLiveRateSource, createLiveRateTracker } from './live-rate.js';
+import { attributeToProviders, createOtariRouteStore } from './otari-routes.js';
 import {
   CATALOG, KIND_META, NO_KIND, SLOT_COUNT, UNTRACKED_META, isChosenKind, readSlots, type Source,
 } from './config.js';
@@ -555,6 +556,7 @@ export default function plugin(bb: BbPluginApi) {
   const collector = createCollector({ samples });
   bb.onDispose(() => collector.dispose());
   const liveRate = createLiveRateTracker(createBbLiveRateSource(bb));
+  const otariRoutes = createOtariRouteStore();
 
   // The Antigravity CLI takes about two seconds and rewrites its own state per
   // run, so its answer is shared across every slot and reused for a minute.
@@ -704,7 +706,16 @@ export default function plugin(bb: BbPluginApi) {
   });
 
   bb.rpc.register(rpcContract, {
-    getLiveRate: () => liveRate.refresh(),
+    getLiveRate: async () => {
+      const [snapshot, shares] = await Promise.all([
+        liveRate.refresh(),
+        otariRoutes.shares(),
+      ]);
+      return {
+        ...snapshot,
+        providers: attributeToProviders(snapshot, shares),
+      };
+    },
     getSnapshot: async ({ refresh }) => snapshot(refresh),
     getSlotSettings: async () => {
       const values = await slots.read();

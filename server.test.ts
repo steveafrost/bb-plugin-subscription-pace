@@ -101,8 +101,8 @@ describe('snapshot schema', () => {
       tokensPerSecond: 42.5,
       averageTokensPerSecond: 31.8,
       providers: [
-        { providerId: 'codex', tokensPerSecond: 20, averageTokensPerSecond: 15.5 },
-        { providerId: 'pi', tokensPerSecond: 22.5, averageTokensPerSecond: 16.3 },
+        { providerId: 'opencode-go', tokensPerSecond: 20, averageTokensPerSecond: 15.5 },
+        { providerId: 'vercel-token-pass', tokensPerSecond: 22.5, averageTokensPerSecond: 16.3 },
       ],
       windowMs: 2_000,
       sampledAt: '2026-12-17T00:00:00.000Z',

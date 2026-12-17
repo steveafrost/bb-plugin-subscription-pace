@@ -15,6 +15,10 @@ describe('live tokens per second', () => {
   });
 
   it('names a provider id for the display label', () => {
+    expect(providerLabel('opencode-go')).toBe('OpenCode Go');
+    expect(providerLabel('vercel-token-pass')).toBe('Vercel Token Pass');
+    expect(providerLabel('codex')).toBe('ChatGPT / Codex');
+    expect(providerLabel('antigravity')).toBe('Antigravity (Gemini)');
     expect(providerLabel('pi')).toBe('Pi');
     expect(providerLabel('claude-code')).toBe('Claude');
     expect(providerLabel('acp-hermes-forge')).toBe('Forge (Hermes)');

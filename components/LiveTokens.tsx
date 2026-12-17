@@ -93,12 +93,16 @@ export function LiveTokens() {
             tokensPerSecond: provider.tokensPerSecond,
             averageTokensPerSecond: provider.averageTokensPerSecond,
           }))
-      : [{
-          key: 'idle',
-          label: 'Idle',
-          tokensPerSecond: snapshot.tokensPerSecond,
-          averageTokensPerSecond: snapshot.averageTokensPerSecond,
-        }];
+      : (() => {
+          const idle = snapshot.tokensPerSecond <= 0.05
+            && snapshot.averageTokensPerSecond <= 0.05;
+          return [{
+            key: idle ? 'idle' : 'unattributed',
+            label: idle ? 'Idle' : 'Unattributed',
+            tokensPerSecond: snapshot.tokensPerSecond,
+            averageTokensPerSecond: snapshot.averageTokensPerSecond,
+          }];
+        })();
 
   const label = failed
     ? 'Live token speed and recent average are unavailable.'

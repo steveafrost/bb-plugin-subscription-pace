@@ -23,16 +23,22 @@ subscription** and the percentage of that allowance still left. It is always on
 screen: an app overlay, not a footer item you have to open. Clicking it opens the
 panel.
 
-A small block above the subscription rows shows **live tokens per second** for
-each provider with a running thread in BB — Pi, Codex, Claude, and so on — so two
-different providers are readable side by side. Threads on the same provider share
-a row. The green dot sits beside **Live** while that provider streams. Hovering
-swaps every row to that provider's **Average** over up to the last minute. It
-counts generated text and reasoning chunks and estimates one token per four
-characters. The live figure covers the last two seconds; the average starts from
-the observed span and stretches to a minute. The rate reserves three digits so
-the row does not shift as it ticks. With no running thread it shows **Idle**, and
-a failed read shows `— tok/s` rather than a misleading zero.
+A small block above the subscription rows shows **live tokens per second** per
+subscription provider — Vercel Token Pass, OpenCode Go, ChatGPT / Codex and
+Antigravity (Gemini) — attributed from the local Otari gateway's in-flight
+requests. Threads on the same provider share a row. When two providers have
+requests in flight together, the measured rate is split by their request counts.
+The dot sits beside **Live** while that provider streams. Hovering swaps every
+row to that provider's **Average** over up to the last minute. It counts
+generated text and reasoning chunks and estimates one token per four characters.
+The live figure covers the last two seconds; the average starts from the observed
+span and stretches to a minute. The rate reserves three digits so the row does
+not shift as it ticks. With no active provider it shows **Idle**, while a stream
+with no gateway attribution shows **Unattributed**, and a failed read shows
+`— tok/s` rather than a misleading zero. Attribution reads the local Otari
+gateway at `http://127.0.0.1:8000` and takes its management key from
+`~/Docker/infrastructure/otari/.env`; that key only answers a loopback in-flight
+request and never leaves the machine.
 
 The arc is the remaining share, so a full ring is an untouched allowance and an
 empty one is a spent one — the same convention as the Fireworks and Token Pass

@@ -545,7 +545,7 @@ describe('the pace strip', () => {
       getLiveRate: () => ({
         tokensPerSecond: 128.4,
         averageTokensPerSecond: 37.2,
-        providers: [{ providerId: 'pi', tokensPerSecond: 128.4, averageTokensPerSecond: 37.2 }],
+        providers: [{ providerId: 'opencode-go', tokensPerSecond: 128.4, averageTokensPerSecond: 37.2 }],
         windowMs: 2_000,
         sampledAt: '2026-12-17T00:00:00.000Z',
       }),
@@ -559,9 +559,9 @@ describe('the pace strip', () => {
     expect(live.compareDocumentPosition(pace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(rate.closest('[data-live-tokens-per-second]')).toBe(live);
 
-    const row = live.querySelector<HTMLElement>('[data-live-provider="pi"]')!;
+    const row = live.querySelector<HTMLElement>('[data-live-provider="opencode-go"]')!;
     expect(row).not.toBeNull();
-    expect(row.querySelector('span')?.textContent).toBe('Pi');
+    expect(row.querySelector('span')?.textContent).toBe('OpenCode Go');
     const resting = row.querySelector<HTMLElement>('[data-live-live]')!;
     expect(resting.textContent).toBe('128 tok/s');
     expect(resting.className).toContain('group-hover/live:hidden');
@@ -579,7 +579,7 @@ describe('the pace strip', () => {
     expect(value.className).toContain('tabular-nums');
     expect(live.getAttribute('title')).toBeNull();
     expect(live.getAttribute('aria-label'))
-      .toContain('Pi: live 128 tok/s, average over the last minute 37 tok/s');
+      .toContain('OpenCode Go: live 128 tok/s, average over the last minute 37 tok/s');
   });
 
   it('shows every active provider on its own row, sorted by provider name', async () => {
@@ -589,23 +589,23 @@ describe('the pace strip', () => {
         tokensPerSecond: 170.4,
         averageTokensPerSecond: 122.4,
         providers: [
-          { providerId: 'pi', tokensPerSecond: 50.4, averageTokensPerSecond: 41.2 },
-          { providerId: 'acp-hermes-forge', tokensPerSecond: 0, averageTokensPerSecond: 12.4 },
+          { providerId: 'vercel-token-pass', tokensPerSecond: 0, averageTokensPerSecond: 12.4 },
+          { providerId: 'opencode-go', tokensPerSecond: 50.4, averageTokensPerSecond: 41.2 },
           { providerId: 'codex', tokensPerSecond: 120, averageTokensPerSecond: 68.8 },
         ],
         windowMs: 2_000,
         sampledAt: '2026-12-17T00:00:00.000Z',
       }),
     });
-    await view.findByText('Vercel Token Pass');
+    await view.findByText('80% left');
     const live = sidebar.querySelector<HTMLElement>('[data-live-tokens-per-second]')!;
     const rows = Array.from(live.querySelectorAll<HTMLElement>('[data-live-provider]'));
     expect(rows.map(row => row.dataset.liveProvider))
-      .toEqual(['codex', 'acp-hermes-forge', 'pi']);
+      .toEqual(['codex', 'opencode-go', 'vercel-token-pass']);
     expect(rows.map(row => row.querySelector('span')?.textContent))
-      .toEqual(['Codex', 'Forge (Hermes)', 'Pi']);
+      .toEqual(['ChatGPT / Codex', 'OpenCode Go', 'Vercel Token Pass']);
     expect(rows.map(row => row.querySelector('[data-live-live]')?.textContent))
-      .toEqual(['120 tok/s', '0 tok/s', '50 tok/s']);
+      .toEqual(['120 tok/s', '50 tok/s', '0 tok/s']);
     expect(rows.every(row => row.querySelector('[data-live-rate]')?.className.includes('w-[9ch]')))
       .toBe(true);
   });
@@ -619,6 +619,24 @@ describe('the pace strip', () => {
     expect(row.querySelector('[data-live-live]')?.textContent).toBe('0 tok/s');
   });
 
+  it('shows Unattributed when a stream has no gateway provider', async () => {
+    const view = await strip({
+      getSnapshot: () => snapshot([slot({ index: 0 })]),
+      getLiveRate: () => ({
+        tokensPerSecond: 80,
+        averageTokensPerSecond: 41,
+        providers: [],
+        windowMs: 2_000,
+        sampledAt: '2026-12-17T00:00:00.000Z',
+      }),
+    });
+    await view.findByText('Vercel Token Pass');
+    const live = sidebar.querySelector<HTMLElement>('[data-live-tokens-per-second]')!;
+    const row = live.querySelector<HTMLElement>('[data-live-provider="unattributed"]')!;
+    expect(row.querySelector('span')?.textContent).toBe('Unattributed');
+    expect(row.querySelector('[data-live-live]')?.textContent).toBe('80 tok/s');
+  });
+
   it('updates the live rate every second while the sidebar is visible', async () => {
     vi.useFakeTimers();
     let rate = 80;
@@ -627,7 +645,11 @@ describe('the pace strip', () => {
     const getLiveRate = vi.fn(() => Promise.resolve({
       tokensPerSecond: rate,
       averageTokensPerSecond: average,
-      providers: [],
+      providers: [{
+        providerId: 'opencode-go',
+        tokensPerSecond: rate,
+        averageTokensPerSecond: average,
+      }],
       windowMs: 2_000,
       sampledAt: '2026-12-17T00:00:00.000Z',
     }));

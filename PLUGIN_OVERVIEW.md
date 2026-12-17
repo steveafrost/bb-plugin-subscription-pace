@@ -28,12 +28,13 @@ no dollars, no reset date, no verdict — because the panel is where things are 
 rather than glanced at. A subscription that could not be read is named beneath the
 rings rather than drawn as an empty one, since an empty ring means "spent".
 
-A small **live token-rate block** sits above those rings: one row per provider
-with a running thread, each showing estimated output tokens per second from
-streaming text and reasoning over the last two seconds. The dot sits beside
-**Live**, and the rate reserves three digits so the row does not shift as it
-ticks. Hovering swaps every row to that provider's average over up to the last
-minute.
+A small **live token-rate block** sits above those rings: one row per
+subscription provider serving requests through the local Otari gateway (Vercel
+Token Pass, OpenCode Go, ChatGPT / Codex, Antigravity), each showing estimated
+output tokens per second from streaming text and reasoning over the last two
+seconds. The dot sits beside **Live**, and the rate reserves three digits so the
+row does not shift as it ticks. Hovering swaps every row to that provider's
+average over up to the last minute.
 
 The strip is an app overlay, and a content script hides BB's own sidebar footer row
 to give it the space. That row holds the built-in Settings / mobile / report-bug

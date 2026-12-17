@@ -72,8 +72,11 @@ export interface LiveRateSnapshot {
 }
 
 const SERVICE_LABELS: Record<string, string> = {
+  'vercel-token-pass': 'Vercel Token Pass',
+  'opencode-go': 'OpenCode Go',
+  codex: 'ChatGPT / Codex',
+  antigravity: 'Antigravity (Gemini)',
   pi: 'Pi',
-  codex: 'Codex',
   'claude-code': 'Claude',
   opencode: 'OpenCode',
   cursor: 'Cursor',
