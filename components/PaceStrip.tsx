@@ -334,6 +334,12 @@ const remainingPercent = (slot: SlotSnapshot): number =>
 type RingState = 'good' | 'watch' | 'critical';
 
 /**
+ * Which shape a row draws its remaining share as: the default ring, or the
+ * wider ticked bar in the `stripStyle` setting.
+ */
+type StripStyle = 'rings' | 'gauge';
+
+/**
  * Remaining-share bands with the pace forecast as a second reason to watch.
  * Red is a hard low-allowance floor (including spent); yellow covers the middle
  * band and anything projected to run out early; green means comfortable.
@@ -414,22 +420,67 @@ function Ring({ slot }: { slot: SlotSnapshot }) {
 }
 
 /**
- * One line: ring, name, and what is left of that allowance.
+ * One subscription's remaining share as a row of tick marks, like the uptime
+ * bars on an Uptime Kuma status page.
+ *
+ * The ticks are the same fact as the ring — what is left of this allowance —
+ * drawn wide enough to use the empty stretch between a subscription name and
+ * its percentage. Each tick is a fixed share of the allowance, lit from the
+ * left in the ring's traffic light; any remaining share lights at least one
+ * tick, so a small positive figure never reads as empty. A spent gauge dims
+ * every tick in red, as a spent ring does, rather than leaving a neutral empty
+ * row.
+ */
+const GAUGE_TICKS = 20;
+
+function Gauge({ slot }: { slot: SlotSnapshot }) {
+  const remaining = Math.max(0, Math.min(100, remainingPercent(slot)));
+  const state = ringState(slot);
+  const color = RING_COLOR[state];
+  const lit = remaining <= 0 ? 0 : Math.max(1, Math.ceil((remaining / 100) * GAUGE_TICKS));
+  const dim = remaining <= 0
+    ? `color-mix(in oklab, ${color} 40%, transparent)`
+    : 'color-mix(in oklab, currentColor 18%, transparent)';
+  return (
+    <span
+      aria-hidden
+      className="flex h-2.5 min-w-10 flex-1 items-stretch gap-px"
+      style={{ color: 'var(--foreground)' }}
+    >
+      {Array.from({ length: GAUGE_TICKS }, (_, index) => (
+        <span
+          key={index}
+          data-pace-tick=""
+          data-lit={index < lit ? '' : undefined}
+          className="min-w-0 flex-1 rounded-[1px]"
+          style={{ background: index < lit ? color : dim }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * One line: ring or gauge, name, and what is left of that allowance.
  *
  * The reset date is deliberately absent. It is a second fact per row and it
  * turns four glanceable lines into a small table, which is the panel's job — and
  * the two rings it would most help compare are the two the panel's rows already
  * put side by side.
  */
-function Row({ slot }: { slot: SlotSnapshot }) {
+function Row({ slot, style }: { slot: SlotSnapshot; style: StripStyle }) {
   const state = ringState(slot);
   const remaining = remainingPercent(slot);
   return (
     <span className="flex items-center gap-1.5 text-[11px] leading-tight">
-      <Ring slot={slot} />
-      <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--muted-foreground)' }}>
+      {style === 'rings' ? <Ring slot={slot} /> : null}
+      <span
+        className={style === 'rings' ? 'min-w-0 flex-1 truncate' : 'w-[42%] min-w-0 shrink-0 truncate'}
+        style={{ color: 'var(--muted-foreground)' }}
+      >
         {slot.label}
       </span>
+      {style === 'gauge' ? <Gauge slot={slot} /> : null}
       <span
         className="shrink-0 tabular-nums font-medium"
         // The number follows the ring's traffic light, so a single glance at
@@ -468,11 +519,13 @@ function Strip({
   failed,
   refreshing,
   onRefresh,
+  style,
 }: {
   snapshot: Snapshot | null;
   failed: boolean;
   refreshing: boolean;
   onRefresh: () => void;
+  style: StripStyle;
 }) {
   const navigate = useBbNavigate();
   const [revealHidden, setRevealHidden] = useState(false);
@@ -517,7 +570,7 @@ function Strip({
             {notice}
           </span>
         ) : shown.length > 0 ? (
-          shown.map(slot => <Row key={slot.index} slot={slot} />)
+          shown.map(slot => <Row key={slot.index} slot={slot} style={style} />)
         ) : hidden.length > 0 ? (
           <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
             All allowances spent
@@ -594,7 +647,9 @@ function Strip({
 export function PaceStrip() {
   const { host, visible } = useSidebarHost();
   const { snapshot, failed, refreshing, refresh } = useSnapshot();
+  const settings = useSettings();
   const scopeProps = usePortalScopeProps();
+  const style: StripStyle = settings.values?.stripStyle === 'gauge' ? 'gauge' : 'rings';
 
   if (host === null || !visible) return null;
   return createPortal(
@@ -608,7 +663,7 @@ export function PaceStrip() {
       }}
       {...scopeProps}
     >
-      <Strip snapshot={snapshot} failed={failed} refreshing={refreshing} onRefresh={refresh} />
+      <Strip snapshot={snapshot} failed={failed} refreshing={refreshing} onRefresh={refresh} style={style} />
     </div>,
     host,
   );

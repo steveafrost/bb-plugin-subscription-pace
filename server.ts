@@ -503,6 +503,17 @@ export default function plugin(bb: BbPluginApi) {
       secret: true,
       description: 'The `oc_s_...` key bb already calls OpenCode with. Sent as a Bearer token to the usage endpoint.',
     },
+    // The sidebar widget's shape, kept declarative because it is one scalar the
+    // host already re-reads live into `useSettings()`: the strip re-renders the
+    // moment this changes, with no extra RPC or refresh.
+    stripStyle: {
+      type: 'select',
+      label: 'Sidebar widget style',
+      description: 'Rings draw a small dial beside each subscription. Tick gauge draws a wide row of ticks between the name and the percentage, like an uptime bar.',
+      options: ['rings', 'gauge'],
+      experimental_optionLabels: { rings: 'Rings', gauge: 'Tick gauge' },
+      default: 'rings',
+    },
   });
   // Credentials are read through the descriptor handle; slot values come from
   // the plugin's own store so the settings page can lay them out per slot.

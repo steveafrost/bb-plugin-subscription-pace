@@ -102,9 +102,12 @@ const overlay = async () => {
  * Rendered into a detached container, so assertions read the portal's own output
  * rather than the host sidebar's other children.
  */
-const strip = async (rpc: Record<string, unknown>) => {
+const strip = async (
+  rpc: Record<string, unknown>,
+  settings: Record<string, string | number | boolean> = {},
+) => {
   const registration = await overlay();
-  return renderSlot({ component: registration.component }, {}, { settings: {}, rpc } as never);
+  return renderSlot({ component: registration.component }, {}, { settings, rpc } as never);
 };
 
 /**
@@ -114,7 +117,10 @@ const strip = async (rpc: Record<string, unknown>) => {
 const circlesIn = (element: HTMLElement) =>
   Array.from(element.querySelectorAll('svg circle'));
 
-const stripWith = async (snap: Snapshot) => strip({ getSnapshot: () => snap });
+const stripWith = async (
+  snap: Snapshot,
+  settings: Record<string, string | number | boolean> = {},
+) => strip({ getSnapshot: () => snap }, settings);
 
 describe('the pace strip', () => {
   it('is registered as an app overlay, not a footer disclosure', async () => {
@@ -148,6 +154,31 @@ describe('the pace strip', () => {
     const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 92 })]));
     expect(await view.findByText('Vercel Token Pass')).toBeTruthy();
     expect(view.getByText('8% left')).toBeTruthy();
+  });
+
+  it('draws a wide tick gauge instead of rings when the strip style is gauge', async () => {
+    // The tick gauge is the same remaining-share fact as the ring, drawn as a
+    // row of uptime-style ticks across the free width between the name and the
+    // percentage. It replaces the ring rather than sitting beside it.
+    const view = await stripWith(
+      snapshot([slot({ index: 0, usedPercent: 40 })]),
+      { stripStyle: 'gauge' },
+    );
+    await view.findByText('Vercel Token Pass');
+    expect(circlesIn(sidebar)).toHaveLength(0);
+    const ticks = Array.from(sidebar.querySelectorAll('[data-pace-tick]'));
+    expect(ticks).toHaveLength(20);
+    // 60% left of 20 ticks is 12 lit, in the good-state colour.
+    const lit = ticks.filter(tick => tick.hasAttribute('data-lit'));
+    expect(lit).toHaveLength(12);
+    expect((lit[0] as HTMLElement).style.background).toBe('var(--success)');
+  });
+
+  it('keeps rings as the default style', async () => {
+    const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 40 })]));
+    await view.findByText('Vercel Token Pass');
+    expect(circlesIn(sidebar).length).toBeGreaterThan(0);
+    expect(sidebar.querySelectorAll('[data-pace-tick]')).toHaveLength(0);
   });
 
   it('sorts rows by highest remaining share first', async () => {
