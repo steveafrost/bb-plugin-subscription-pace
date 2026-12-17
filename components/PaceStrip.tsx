@@ -335,9 +335,9 @@ type RingState = 'good' | 'watch' | 'critical';
 
 /**
  * Which shape a row draws its remaining share as: the default ring, or the
- * wider ticked bar in the `stripStyle` setting.
+ * wider segmented bar in the `stripStyle` setting.
  */
-type StripStyle = 'rings' | 'gauge';
+type StripStyle = 'rings' | 'segmented';
 
 /**
  * Remaining-share bands with the pace forecast as a second reason to watch.
@@ -420,24 +420,24 @@ function Ring({ slot }: { slot: SlotSnapshot }) {
 }
 
 /**
- * One subscription's remaining share as a row of tick marks, like the uptime
- * bars on an Uptime Kuma status page.
+ * One subscription's remaining share as a segmented bar — a row of ticks like
+ * the heartbeat bars on an Uptime Kuma status page.
  *
  * The ticks are the same fact as the ring — what is left of this allowance —
  * drawn wide enough to use the empty stretch between a subscription name and
  * its percentage. Each tick is a fixed share of the allowance, lit from the
  * left in the ring's traffic light; any remaining share lights at least one
- * tick, so a small positive figure never reads as empty. A spent gauge dims
+ * tick, so a small positive figure never reads as empty. A spent bar dims
  * every tick in red, as a spent ring does, rather than leaving a neutral empty
  * row.
  */
-const GAUGE_TICKS = 20;
+const SEGMENTS = 20;
 
-function Gauge({ slot }: { slot: SlotSnapshot }) {
+function SegmentedBar({ slot }: { slot: SlotSnapshot }) {
   const remaining = Math.max(0, Math.min(100, remainingPercent(slot)));
   const state = ringState(slot);
   const color = RING_COLOR[state];
-  const lit = remaining <= 0 ? 0 : Math.max(1, Math.ceil((remaining / 100) * GAUGE_TICKS));
+  const lit = remaining <= 0 ? 0 : Math.max(1, Math.ceil((remaining / 100) * SEGMENTS));
   const dim = remaining <= 0
     ? `color-mix(in oklab, ${color} 40%, transparent)`
     : 'color-mix(in oklab, currentColor 18%, transparent)';
@@ -447,7 +447,7 @@ function Gauge({ slot }: { slot: SlotSnapshot }) {
       className="flex h-2.5 min-w-10 flex-1 items-stretch gap-px"
       style={{ color: 'var(--foreground)' }}
     >
-      {Array.from({ length: GAUGE_TICKS }, (_, index) => (
+      {Array.from({ length: SEGMENTS }, (_, index) => (
         <span
           key={index}
           data-pace-tick=""
@@ -461,7 +461,7 @@ function Gauge({ slot }: { slot: SlotSnapshot }) {
 }
 
 /**
- * One line: ring or gauge, name, and what is left of that allowance.
+ * One line: ring or segmented bar, name, and what is left of that allowance.
  *
  * The reset date is deliberately absent. It is a second fact per row and it
  * turns four glanceable lines into a small table, which is the panel's job — and
@@ -480,7 +480,7 @@ function Row({ slot, style }: { slot: SlotSnapshot; style: StripStyle }) {
       >
         {slot.label}
       </span>
-      {style === 'gauge' ? <Gauge slot={slot} /> : null}
+      {style === 'segmented' ? <SegmentedBar slot={slot} /> : null}
       <span
         className="shrink-0 tabular-nums font-medium"
         // The number follows the ring's traffic light, so a single glance at
@@ -649,7 +649,9 @@ export function PaceStrip() {
   const { snapshot, failed, refreshing, refresh } = useSnapshot();
   const settings = useSettings();
   const scopeProps = usePortalScopeProps();
-  const style: StripStyle = settings.values?.stripStyle === 'gauge' ? 'gauge' : 'rings';
+  const picked = settings.values?.stripStyle;
+  // 'gauge' was the value before it was named: treat a stored one as segmented.
+  const style: StripStyle = picked === 'segmented' || picked === 'gauge' ? 'segmented' : 'rings';
 
   if (host === null || !visible) return null;
   return createPortal(

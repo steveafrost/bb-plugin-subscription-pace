@@ -156,13 +156,13 @@ describe('the pace strip', () => {
     expect(view.getByText('8% left')).toBeTruthy();
   });
 
-  it('draws a wide tick gauge instead of rings when the strip style is gauge', async () => {
-    // The tick gauge is the same remaining-share fact as the ring, drawn as a
+  it('draws a wide segmented bar instead of rings when the strip style is segmented', async () => {
+    // The segmented bar is the same remaining-share fact as the ring, drawn as a
     // row of uptime-style ticks across the free width between the name and the
     // percentage. It replaces the ring rather than sitting beside it.
     const view = await stripWith(
       snapshot([slot({ index: 0, usedPercent: 40 })]),
-      { stripStyle: 'gauge' },
+      { stripStyle: 'segmented' },
     );
     await view.findByText('Vercel Token Pass');
     expect(circlesIn(sidebar)).toHaveLength(0);

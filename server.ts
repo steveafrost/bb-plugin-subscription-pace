@@ -509,9 +509,9 @@ export default function plugin(bb: BbPluginApi) {
     stripStyle: {
       type: 'select',
       label: 'Sidebar widget style',
-      description: 'Rings draw a small dial beside each subscription. Tick gauge draws a wide row of ticks between the name and the percentage, like an uptime bar.',
-      options: ['rings', 'gauge'],
-      experimental_optionLabels: { rings: 'Rings', gauge: 'Tick gauge' },
+      description: 'Rings draw a small dial beside each subscription. Segmented bar draws a wide row of ticks between the name and the percentage, like an uptime bar.',
+      options: ['rings', 'segmented'],
+      experimental_optionLabels: { rings: 'Rings', segmented: 'Segmented bar' },
       default: 'rings',
     },
   });
