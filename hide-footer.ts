@@ -30,8 +30,17 @@ import type { PluginContentScriptContext } from '@get-bb/plugin-sdk/app';
  * is disabled. The attribute selector is the same one bb's own sidebar tests and
  * stylesheet key off, so a bb release that renames it fails this plugin's guarded
  * assertion below rather than silently drawing two bars.
+ *
+ * The rail placement puts the settings cog in the same grid row as the strip's
+ * footer cell, and that row grows to fit the strip when more rows are revealed.
+ * The cog is centred in the row, so a growing row drags it upwards. Pinning its
+ * cell to the bottom of the row keeps the cog where it sits at rest and level
+ * with the strip's last row as the strip grows upward.
  */
-const CSS = '[data-sidebar="footer"]{display:none !important}';
+const CSS = [
+  '[data-sidebar="footer"]{display:none !important}',
+  '[data-sidebar="sidebar"] > div.grid > .col-start-1.row-start-2{align-self:end !important}',
+].join('');
 
 export function mountHideFooter({ signal }: PluginContentScriptContext): VoidFunction {
   const style = document.createElement('style');

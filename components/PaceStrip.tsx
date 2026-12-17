@@ -510,7 +510,7 @@ function Strip({
         // No aria-label: the point of the label here would be "open the panel",
         // and naming it that way would hide the one thing the widget says — the
         // subscription names and what is left of each.
-        className="flex w-full flex-col gap-1 bg-transparent px-2 py-1.5 text-left"
+        className="flex w-full flex-col gap-1 bg-transparent px-2 pt-1.5 pb-4 text-left"
       >
         {notice !== null ? (
           <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
@@ -585,9 +585,11 @@ function Strip({
  * carries the attribute.
  *
  * In the rail placement this host is the sidebar's bottom grid cell, whose row
- * keeps the rail settings button's height even when the strip has only one or
- * two rows left. Centring the strip in that cell lines it up with the settings
- * gear beside it instead of leaving the spare height below it.
+ * keeps the settings cog's height even when the strip has only one or two rows
+ * left. The strip hugs the bottom of that cell with a 16px bottom inset, which
+ * puts its last row's centre 24px above the row's bottom edge — the same line
+ * the 48px cog cell centres its button on — so the two stay level as rows are
+ * revealed and the row grows upward.
  */
 export function PaceStrip() {
   const { host, visible } = useSidebarHost();
@@ -602,7 +604,7 @@ export function PaceStrip() {
         width: '100%',
         display: 'flex',
         flexDirection: 'column',
-        justifyContent: 'center',
+        justifyContent: 'flex-end',
       }}
       {...scopeProps}
     >
