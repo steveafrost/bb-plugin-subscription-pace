@@ -503,7 +503,7 @@ function Strip({
         : null;
 
   return (
-    <div className="group/strip relative mx-2 mb-2 w-[calc(100%-1rem)] shrink-0">
+    <div className="group/strip relative mx-2 w-[calc(100%-1rem)] shrink-0">
       <button
         type="button"
         onClick={() => navigate.toPluginPanel('subscription-pace')}
