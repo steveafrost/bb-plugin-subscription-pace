@@ -23,20 +23,21 @@ subscription** and the percentage of that allowance still left. It is always on
 screen: an app overlay, not a footer item you have to open. Clicking it opens the
 panel.
 
-A small block above the subscription rows shows **live tokens per second** per
-subscription provider — Vercel Token Pass, OpenCode Go, ChatGPT / Codex and
-Antigravity (Gemini) — attributed from the local Otari gateway's in-flight
-requests. Threads on the same provider share a row. When two providers have
-requests in flight together, the measured rate is split by their request counts.
-The dot sits beside **Live** while that provider streams. Hovering swaps every
-row to that provider's **Average** over up to the last minute. It counts
-generated text and reasoning chunks and estimates one token per four characters.
-The live figure covers the last two seconds; the average starts from the observed
-span and stretches to a minute. The rate reserves three digits so the row does
-not shift as it ticks. With no active provider it shows **Idle**, while a stream
-with no gateway attribution shows **Unattributed**, and a failed read shows
-`— tok/s` rather than a misleading zero. Attribution reads the local Otari
-gateway at `http://127.0.0.1:8000` and takes its management key from
+Each subscription row carries its subscription provider's **live tokens per
+second** beside the remaining allowance — Vercel Token Pass, OpenCode Go,
+ChatGPT / Codex and Antigravity (Gemini) — attributed from the local Otari
+gateway's in-flight requests. With segmented bars, the provider name and live
+speed sit above the bar and percentage; with rings they sit on one line. There
+is no Live label or dot: `0 tok/s` means idle and is muted, while a positive
+value is foreground. Hovering swaps every row's live speed for that provider's
+**Average** over up to the last minute. The live figure covers the last two
+seconds; the average starts from the observed span and stretches to a minute.
+When two providers have requests in flight together, the measured rate is split
+by their request counts. The rate reserves three digits so the row does not
+shift as it ticks; an untracked provider gets its own rate-only row, and a
+stream with no gateway attribution shows **Unattributed**. A failed live read
+shows `— tok/s` rather than a misleading zero. Attribution reads the local
+Otari gateway at `http://127.0.0.1:8000` and takes its management key from
 `~/Docker/infrastructure/otari/.env`; that key only answers a loopback in-flight
 request and never leaves the machine.
 

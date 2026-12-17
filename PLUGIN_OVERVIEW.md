@@ -28,13 +28,14 @@ no dollars, no reset date, no verdict — because the panel is where things are 
 rather than glanced at. A subscription that could not be read is named beneath the
 rings rather than drawn as an empty one, since an empty ring means "spent".
 
-A small **live token-rate block** sits above those rings: one row per
-subscription provider serving requests through the local Otari gateway (Vercel
-Token Pass, OpenCode Go, ChatGPT / Codex, Antigravity), each showing estimated
-output tokens per second from streaming text and reasoning over the last two
-seconds. The dot sits beside **Live**, and the rate reserves three digits so the
-row does not shift as it ticks. Hovering swaps every row to that provider's
-average over up to the last minute.
+Each subscription row also carries its provider's **live token rate** in
+estimated output tokens per second, attributed from the local Otari gateway's
+in-flight requests. With segmented bars the provider name and live speed sit
+above the bar and remaining percentage; with rings they share one line. There is
+no Live label or dot: **0 tok/s** means idle. Hovering swaps the rate for that
+provider's **Average** over up to the last minute. Unmatched active providers
+and a stream with no gateway attribution appear as rate-only rows, and a failed
+live read shows `— tok/s`.
 
 The strip is an app overlay, and a content script hides BB's own sidebar footer row
 to give it the space. That row holds the built-in Settings / mobile / report-bug

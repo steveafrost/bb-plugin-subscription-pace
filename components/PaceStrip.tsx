@@ -5,7 +5,8 @@ import type { rpcContract } from '../server.js';
 import type { SlotSnapshot, Snapshot } from '../collector.js';
 import { usePortalScopeProps } from '../lib/portal-scope.js';
 import { Icon } from './ui/icon.js';
-import { LiveTokens } from './LiveTokens.js';
+import { providerLabel, type LiveRateProvider } from '../live-rate.js';
+import { formatLiveRate, useLiveRate } from './useLiveRate.js';
 
 /**
  * The always-on pace strip: one ring per readable subscription, and almost no
@@ -461,35 +462,160 @@ function SegmentedBar({ slot }: { slot: SlotSnapshot }) {
   );
 }
 
+interface LiveReading {
+  missing: boolean;
+  tokensPerSecond: number;
+  averageTokensPerSecond: number;
+}
+
+function liveReadingFor(
+  providerId: string,
+  snapshot: ReturnType<typeof useLiveRate>,
+): LiveReading {
+  const missing = snapshot.failed || snapshot.snapshot === null;
+  const provider = (snapshot.snapshot?.providers ?? [])
+    .find(entry => entry.providerId === providerId);
+  return {
+    missing,
+    tokensPerSecond: provider?.tokensPerSecond ?? 0,
+    averageTokensPerSecond: provider?.averageTokensPerSecond ?? 0,
+  };
+}
+
 /**
- * One line: ring or segmented bar, name, and what is left of that allowance.
- *
- * The reset date is deliberately absent. It is a second fact per row and it
- * turns four glanceable lines into a small table, which is the panel's job — and
- * the two rings it would most help compare are the two the panel's rows already
- * put side by side.
+ * The live speed sits at the right edge of a provider's row. Its live value
+ * reserves three digits so ticking rates do not move the layout; hovering adds
+ * the word Average before the minute value without moving the bar below.
  */
-function Row({ slot, style }: { slot: SlotSnapshot; style: StripStyle }) {
+function LiveValue({ reading }: { reading: LiveReading }) {
+  const active = !reading.missing && reading.tokensPerSecond > 0.05;
+  const averageActive = !reading.missing && reading.averageTokensPerSecond > 0.05;
+  const liveText = reading.missing ? '— tok/s' : formatLiveRate(reading.tokensPerSecond);
+  const averageText = reading.missing
+    ? '— tok/s'
+    : formatLiveRate(reading.averageTokensPerSecond);
+  return (
+    <span
+      className="flex shrink-0 items-baseline justify-end gap-1 whitespace-nowrap tabular-nums"
+      title={reading.missing
+        ? 'Live token speed and recent average are unavailable.'
+        : `Live ${liveText}; average over the last minute ${averageText}`}
+    >
+      <span
+        className="hidden group-hover/live:inline"
+        style={{ color: 'var(--muted-foreground)' }}
+      >
+        Average
+      </span>
+      <span
+        data-live-rate=""
+        className="group-hover/live:hidden w-[9ch] text-right font-medium"
+        style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}
+      >
+        <span data-live-live="">{liveText}</span>
+      </span>
+      <span
+        className="hidden group-hover/live:inline w-[9ch] text-right font-medium"
+        style={{ color: averageActive ? 'var(--foreground)' : 'var(--muted-foreground)' }}
+      >
+        <span data-live-average="">{averageText}</span>
+      </span>
+    </span>
+  );
+}
+
+/**
+ * One subscription block: name and live speed on the first line, then a ring
+ * with its percentage (single line) or a full-width segmented bar and its
+ * percentage (two lines). The reset date is deliberately absent. It is a second
+ * fact per row and it turns four glanceable lines into a small table, which is
+ * the panel's job — and the two rings it would most help compare are the two
+ * the panel's rows already put side by side.
+ */
+function Row({
+  slot,
+  style,
+  live,
+}: {
+  slot: SlotSnapshot;
+  style: StripStyle;
+  live: ReturnType<typeof useLiveRate>;
+}) {
   const state = ringState(slot);
   const remaining = remainingPercent(slot);
-  return (
-    <span className="flex min-h-4 items-center gap-1.5 text-[11px] leading-tight">
-      {style === 'rings' ? <Ring slot={slot} /> : null}
+  const reading = liveReadingFor(slot.kind, live);
+  const percentage = (
+    <span
+      className="shrink-0 tabular-nums font-medium"
+      // The number follows the ring's traffic light, so a single glance at
+      // the figure and the arc gives the same verdict.
+      style={{ color: RING_TEXT[state] }}
+    >
+      {`${remaining.toFixed(0)}% left`}
+    </span>
+  );
+  if (style === 'segmented') {
+    return (
       <span
-        className={style === 'rings' ? 'min-w-0 flex-1 truncate' : 'w-[42%] min-w-0 shrink-0 truncate'}
+        data-live-provider={slot.kind}
+        className="flex flex-col gap-0.5 text-[11px] leading-tight"
+      >
+        <span className="flex min-h-4 items-center gap-1.5">
+          <span
+            className="min-w-0 flex-1 truncate"
+            style={{ color: 'var(--muted-foreground)' }}
+          >
+            {slot.label}
+          </span>
+          <LiveValue reading={reading} />
+        </span>
+        <span className="flex min-h-4 items-center gap-1.5">
+          <SegmentedBar slot={slot} />
+          {percentage}
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span
+      data-live-provider={slot.kind}
+      className="flex min-h-4 items-center gap-1.5 text-[11px] leading-tight"
+    >
+      <Ring slot={slot} />
+      <span
+        className="min-w-0 flex-1 truncate"
         style={{ color: 'var(--muted-foreground)' }}
       >
         {slot.label}
       </span>
-      {style === 'segmented' ? <SegmentedBar slot={slot} /> : null}
+      <LiveValue reading={reading} />
+      {percentage}
+    </span>
+  );
+}
+
+/** A live-rate row for a provider with no tracked subscription slot beside it. */
+function LiveOnlyRow({
+  providerId,
+  label,
+  reading,
+}: {
+  providerId: string;
+  label: string;
+  reading: LiveReading;
+}) {
+  return (
+    <span
+      data-live-provider={providerId}
+      className="flex min-h-4 items-center gap-1.5 text-[11px] leading-tight"
+    >
       <span
-        className="shrink-0 tabular-nums font-medium"
-        // The number follows the ring's traffic light, so a single glance at
-        // the figure and the arc gives the same verdict.
-        style={{ color: RING_TEXT[state] }}
+        className="min-w-0 flex-1 truncate"
+        style={{ color: 'var(--muted-foreground)' }}
       >
-        {`${remaining.toFixed(0)}% left`}
+        {label}
       </span>
+      <LiveValue reading={reading} />
     </span>
   );
 }
@@ -529,6 +655,7 @@ function Strip({
   style: StripStyle;
 }) {
   const navigate = useBbNavigate();
+  const live = useLiveRate();
   const [revealHidden, setRevealHidden] = useState(false);
   // Highest remaining share first, so the healthiest allowance is at the top;
   // ties keep their configured slot order.
@@ -544,6 +671,24 @@ function Strip({
   const unreadable = (snapshot?.slots ?? [])
     .filter(slot => slot.status !== 'ok' && slot.status !== 'disabled')
     .map(slot => slot.label);
+  const readableKinds = new Set(readable.map(slot => slot.kind));
+  const liveProviders: LiveRateProvider[] = live.failed || live.snapshot === null
+    ? []
+    : live.snapshot.providers ?? [];
+  const unmatchedLive = liveProviders
+    .filter(provider => !readableKinds.has(provider.providerId))
+    .sort((a, b) => providerLabel(a.providerId).localeCompare(providerLabel(b.providerId)));
+  const unattributed = !live.failed
+    && live.snapshot !== null
+    && liveProviders.length === 0
+    && (live.snapshot.tokensPerSecond > 0.05 || live.snapshot.averageTokensPerSecond > 0.05)
+    ? {
+        providerId: 'unattributed',
+        label: 'Unattributed',
+        tokensPerSecond: live.snapshot.tokensPerSecond,
+        averageTokensPerSecond: live.snapshot.averageTokensPerSecond,
+      }
+    : null;
 
   const notice = failed
     ? 'Subscription Pace could not read its state.'
@@ -557,7 +702,7 @@ function Strip({
         : null;
 
   return (
-    <div data-pace-strip="" className="group/strip relative mx-2 w-[calc(100%-1rem)] shrink-0">
+    <div data-pace-strip="" className="group/strip group/live relative mx-2 w-[calc(100%-1rem)] shrink-0">
       <button
         type="button"
         onClick={() => navigate.toPluginPanel('subscription-pace')}
@@ -571,11 +716,34 @@ function Strip({
             {notice}
           </span>
         ) : shown.length > 0 ? (
-          shown.map(slot => <Row key={slot.index} slot={slot} style={style} />)
+          shown.map(slot => <Row key={slot.index} slot={slot} style={style} live={live} />)
         ) : hidden.length > 0 ? (
           <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
             All allowances spent
           </span>
+        ) : null}
+        {unmatchedLive.map(provider => (
+          <LiveOnlyRow
+            key={provider.providerId}
+            providerId={provider.providerId}
+            label={providerLabel(provider.providerId)}
+            reading={{
+              missing: false,
+              tokensPerSecond: provider.tokensPerSecond,
+              averageTokensPerSecond: provider.averageTokensPerSecond,
+            }}
+          />
+        ))}
+        {unattributed !== null ? (
+          <LiveOnlyRow
+            providerId={unattributed.providerId}
+            label={unattributed.label}
+            reading={{
+              missing: false,
+              tokensPerSecond: unattributed.tokensPerSecond,
+              averageTokensPerSecond: unattributed.averageTokensPerSecond,
+            }}
+          />
         ) : null}
         {notice === null && unreadable.length > 0 ? (
           <span className="text-[10px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
@@ -666,7 +834,6 @@ export function PaceStrip() {
       }}
       {...scopeProps}
     >
-      <LiveTokens />
       <Strip snapshot={snapshot} failed={failed} refreshing={refreshing} onRefresh={refresh} style={style} />
     </div>,
     host,
