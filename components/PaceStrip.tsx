@@ -510,7 +510,7 @@ function Strip({
         // No aria-label: the point of the label here would be "open the panel",
         // and naming it that way would hide the one thing the widget says — the
         // subscription names and what is left of each.
-        className="flex w-full flex-col gap-1 bg-transparent px-2 pt-1.5 pb-0 text-left"
+        className="flex w-full flex-col gap-1 bg-transparent px-2 py-1.5 text-left"
       >
         {notice !== null ? (
           <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
