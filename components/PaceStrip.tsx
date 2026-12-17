@@ -472,7 +472,7 @@ function Row({ slot, style }: { slot: SlotSnapshot; style: StripStyle }) {
   const state = ringState(slot);
   const remaining = remainingPercent(slot);
   return (
-    <span className="flex items-center gap-1.5 text-[11px] leading-tight">
+    <span className="flex min-h-4 items-center gap-1.5 text-[11px] leading-tight">
       {style === 'rings' ? <Ring slot={slot} /> : null}
       <span
         className={style === 'rings' ? 'min-w-0 flex-1 truncate' : 'w-[42%] min-w-0 shrink-0 truncate'}
