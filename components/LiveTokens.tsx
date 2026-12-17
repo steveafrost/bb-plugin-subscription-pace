@@ -110,7 +110,7 @@ export function LiveTokens() {
         className="group-hover/live:flex ml-auto hidden shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums"
         style={{ color: 'var(--muted-foreground)' }}
       >
-        <span>avg</span>
+        <span>Average</span>
         <span
           className="font-medium"
           style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}

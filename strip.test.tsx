@@ -561,7 +561,7 @@ describe('the pace strip', () => {
     const average = live.querySelector<HTMLElement>('[data-live-average]')!;
     expect(average.className).toContain('hidden');
     expect(average.className).toContain('group-hover/live:flex');
-    expect(average.textContent).toContain('avg');
+    expect(average.textContent).toContain('Average');
     expect(average.textContent).toContain('37 tok/s');
     expect(live.getAttribute('title')).toBeNull();
     expect(live.getAttribute('aria-label')).toContain('average over the last minute: 37 tok/s');
