@@ -472,12 +472,14 @@ describe('the pace strip', () => {
     expect(refreshButton.className).toContain('group-hover/strip:opacity-100');
     expect(refreshButton.className).toContain('focus-visible:opacity-100');
     expect(refreshButton.closest('.group\\/strip')).not.toBeNull();
-    // The control floats inside the card's corner on a solid circle, so the
-    // sidebar cannot clip it and the resting rows keep their full width.
+    // The control floats above the card on a solid circle, so revealing it
+    // never covers the rows and the resting layout keeps its full width.
     expect(panelButton.className).toContain('px-2');
     expect(panelButton.className).not.toContain('pr-6');
     expect(refreshButton.className).toContain('rounded-full');
     expect(refreshButton.className).toContain('bg-background');
+    expect(refreshButton.className).toContain('bottom-full');
+    expect(refreshButton.className).not.toMatch(/top-1/);
     expect(refreshButton.className).not.toMatch(/-(top|right)-/);
   });
 

@@ -620,7 +620,7 @@ function LiveOnlyRow({
   );
 }
 
-const HOVER_ACTION = 'absolute top-1 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
+const HOVER_ACTION = 'absolute bottom-full flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const HOVER_REVEAL = 'pointer-events-none opacity-0 group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100';
 
 /**
@@ -636,10 +636,10 @@ const HOVER_REVEAL = 'pointer-events-none opacity-0 group-hover/strip:pointer-ev
  * hovered or the control is focused, so the resting widget is still only rings,
  * names and numbers — no permanent chrome for occasional actions.
  *
- * The controls float inside the card's top-right corner instead of overhanging
- * it, where the sidebar boundary clipped them. Solid circular backgrounds keep
- * them legible and cleanly cover whatever sits underneath while hovered, so the
- * resting layout needs no reserved gutter.
+ * The controls sit directly above the card rather than over its top-right
+ * corner, so revealing them never covers a provider name, live rate or
+ * percentage. Their solid circular backgrounds keep them legible over the
+ * sidebar above, and the resting layout needs no reserved gutter.
  */
 function Strip({
   snapshot,
