@@ -116,7 +116,12 @@ const strip = async (
       // not about it still need the call answered so the one-second poll does
       // not fill the log with rejections.
       rpc: {
-        getLiveRate: () => ({ tokensPerSecond: 0, windowMs: 2_000, sampledAt: '2026-12-17T00:00:00.000Z' }),
+        getLiveRate: () => ({
+          tokensPerSecond: 0,
+          averageTokensPerSecond: 0,
+          windowMs: 2_000,
+          sampledAt: '2026-12-17T00:00:00.000Z',
+        }),
         ...rpc,
       },
     } as never,
@@ -538,6 +543,7 @@ describe('the pace strip', () => {
       getSnapshot: () => snapshot([slot({ index: 0 })]),
       getLiveRate: () => ({
         tokensPerSecond: 128.4,
+        averageTokensPerSecond: 37.2,
         windowMs: 2_000,
         sampledAt: '2026-12-17T00:00:00.000Z',
       }),
@@ -550,25 +556,36 @@ describe('the pace strip', () => {
     expect(live.contains(pace)).toBe(false);
     expect(live.compareDocumentPosition(pace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(rate.parentElement).toBe(live);
+    // The longer average sits on the same line beside the live figure.
+    const average = live.querySelector<HTMLElement>('[data-live-average]')!;
+    expect(average.textContent).toContain('avg');
+    expect(average.textContent).toContain('37');
+    expect(live.querySelector('[title]')).toBeNull();
+    expect(live.getAttribute('title')).toContain('average over the last minute: 37 tok/s');
   });
 
   it('updates the live rate every second while the sidebar is visible', async () => {
     vi.useFakeTimers();
     let rate = 80;
+    let average = 41;
     const getSnapshot = vi.fn(() => Promise.resolve(snapshot([slot({ index: 0 })])));
     const getLiveRate = vi.fn(() => Promise.resolve({
       tokensPerSecond: rate,
+      averageTokensPerSecond: average,
       windowMs: 2_000,
       sampledAt: '2026-12-17T00:00:00.000Z',
     }));
     const view = await strip({ getSnapshot, getLiveRate });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(view.getByText('80 tok/s')).toBeTruthy();
+    expect(sidebar.querySelector('[data-live-average]')?.textContent).toContain('41');
     expect(getLiveRate).toHaveBeenCalledTimes(1);
 
     rate = 156;
+    average = 63.5;
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(view.getByText('156 tok/s')).toBeTruthy();
+    expect(sidebar.querySelector('[data-live-average]')?.textContent).toContain('64');
     expect(getLiveRate).toHaveBeenCalledTimes(2);
   });
 
@@ -579,6 +596,7 @@ describe('the pace strip', () => {
     });
     await view.findByText('Vercel Token Pass');
     expect(await view.findByText('— tok/s')).toBeTruthy();
+    expect(sidebar.querySelector('[data-live-average]')?.textContent).toContain('—');
     expect(sidebar.querySelector('[data-live-tokens-per-second]')?.getAttribute('title'))
       .toContain('unavailable');
   });

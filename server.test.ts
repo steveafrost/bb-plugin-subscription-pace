@@ -97,9 +97,15 @@ describe('snapshot schema', () => {
   });
 
   it('carries the live token rate tuple without dropping its window', () => {
-    const live = { tokensPerSecond: 42.5, windowMs: 2_000, sampledAt: '2026-12-17T00:00:00.000Z' };
+    const live = {
+      tokensPerSecond: 42.5,
+      averageTokensPerSecond: 31.8,
+      windowMs: 2_000,
+      sampledAt: '2026-12-17T00:00:00.000Z',
+    };
     expect(liveRateSnapshotSchema.parse(live)).toEqual(live);
     expect(() => liveRateSnapshotSchema.parse({ ...live, extra: true })).toThrow();
     expect(() => liveRateSnapshotSchema.parse({ ...live, tokensPerSecond: -1 })).toThrow();
+    expect(() => liveRateSnapshotSchema.parse({ ...live, averageTokensPerSecond: -1 })).toThrow();
   });
 });

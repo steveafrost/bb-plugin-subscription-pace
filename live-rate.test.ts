@@ -21,7 +21,20 @@ describe('live tokens per second', () => {
     // The rate covers the fixed two-second window, then drops to zero as soon
     // as the only sample falls out of it.
     expect(window.tokensPerSecond(10_999)).toBeCloseTo(10);
-    expect(window.tokensPerSecond(11_000)).toBe(0);
+    expect(window.tokensPerSecond(11_001)).toBe(0);
+  });
+
+  it('keeps the average over the longer window while the live rate drops to zero', () => {
+    const window = createLiveRateWindow(2_000, 60_000);
+    window.record(10_000, 80, 10_000);
+
+    // Live has a fixed two-second window; the average stretches over however
+    // much time has actually been observed, capped at one minute.
+    expect(window.tokensPerSecond(10_000)).toBeCloseTo(10);
+    expect(window.averageTokensPerSecond(10_000)).toBeCloseTo(10);
+    expect(window.tokensPerSecond(30_000)).toBe(0);
+    expect(window.averageTokensPerSecond(30_000)).toBeCloseTo(1);
+    expect(window.averageTokensPerSecond(70_000)).toBe(0);
   });
 
   it('baselines an active thread without counting its full history', async () => {
@@ -35,10 +48,11 @@ describe('live tokens per second', () => {
         if (order === 'desc') return [...rows].reverse().slice(0, limit);
         return rows.filter(row => afterSeq === undefined || row.seq > afterSeq).slice(0, limit);
       },
-    }, { now: () => 11_000 });
+    }, { now: () => 11_000, averageWindowMs: 10_000 });
 
     const snapshot = await tracker.refresh();
     expect(snapshot.tokensPerSecond).toBeCloseTo(5);
+    expect(snapshot.averageTokensPerSecond).toBeCloseTo(5);
     expect(snapshot.windowMs).toBe(2_000);
   });
 
@@ -63,8 +77,11 @@ describe('live tokens per second', () => {
     expect((await tracker.refresh()).tokensPerSecond).toBeCloseTo(15);
     expect(calls).toContain(1);
 
-    // The first sample falls out of the two-second window; only seq 2 remains.
+    // The first sample falls out of the two-second window; only seq 2 remains
+    // live, while the longer average still spans the observed 2.5 seconds.
     nowMs = 13_000;
-    expect((await tracker.refresh()).tokensPerSecond).toBeCloseTo(10);
+    const later = await tracker.refresh();
+    expect(later.tokensPerSecond).toBeCloseTo(10);
+    expect(later.averageTokensPerSecond).toBeCloseTo(12);
   });
 });

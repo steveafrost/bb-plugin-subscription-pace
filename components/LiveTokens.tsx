@@ -5,10 +5,14 @@ import type { LiveRateSnapshot } from '../live-rate.js';
 
 const POLL_MS = 1_000;
 
+function formatRateNumber(tokensPerSecond: number): string {
+  if (!Number.isFinite(tokensPerSecond) || tokensPerSecond < 0.05) return '0';
+  if (tokensPerSecond < 10) return tokensPerSecond.toFixed(1);
+  return String(Math.round(tokensPerSecond));
+}
+
 export function formatLiveRate(tokensPerSecond: number): string {
-  if (!Number.isFinite(tokensPerSecond) || tokensPerSecond < 0.05) return '0 tok/s';
-  if (tokensPerSecond < 10) return `${tokensPerSecond.toFixed(1)} tok/s`;
-  return `${Math.round(tokensPerSecond)} tok/s`;
+  return `${formatRateNumber(tokensPerSecond)} tok/s`;
 }
 
 /**
@@ -65,15 +69,18 @@ export function LiveTokens() {
   }, [rpc]);
 
   const rate = snapshot?.tokensPerSecond ?? 0;
+  const average = snapshot?.averageTokensPerSecond ?? 0;
   const active = snapshot !== null && rate > 0.05;
-  const text = failed || snapshot === null ? '— tok/s' : formatLiveRate(rate);
+  const missing = failed || snapshot === null;
+  const text = missing ? '— tok/s' : formatLiveRate(rate);
+  const averageText = missing ? '—' : formatRateNumber(average);
   const label = failed
-    ? 'Live token speed is unavailable.'
+    ? 'Live token speed and recent average are unavailable.'
     : snapshot === null
       ? 'Reading live token speed.'
       : active
-        ? `Live output speed: ${formatLiveRate(rate)}, estimated from streaming text in active threads.`
-        : 'No model output is streaming right now.';
+        ? `Live output speed: ${formatLiveRate(rate)}; average over the last minute: ${formatLiveRate(average)}. Estimated from streaming text in active threads.`
+        : `No model output is streaming right now. Average over the last minute: ${formatLiveRate(average)}.`;
 
   return (
     <div
@@ -92,10 +99,18 @@ export function LiveTokens() {
       />
       <span style={{ color: 'var(--muted-foreground)' }}>Live</span>
       <span
-        className="ml-auto tabular-nums font-medium"
+        className="tabular-nums font-medium"
         style={{ color: active ? 'var(--foreground)' : 'var(--muted-foreground)' }}
       >
         {text}
+      </span>
+      <span
+        data-live-average=""
+        className="ml-auto flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums"
+        style={{ color: 'var(--muted-foreground)' }}
+      >
+        <span>avg</span>
+        <span>{averageText}</span>
       </span>
     </div>
   );
