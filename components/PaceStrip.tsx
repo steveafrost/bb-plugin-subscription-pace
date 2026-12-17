@@ -620,8 +620,9 @@ function LiveOnlyRow({
   );
 }
 
-const HOVER_ACTION = 'absolute bottom-full flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
-const HOVER_REVEAL = 'pointer-events-none opacity-0 group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100';
+const ACTION_BUTTON = 'flex size-5 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-opacity duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
+const ACTION_ROW = 'flex items-center justify-end gap-1 overflow-hidden transition-opacity duration-150';
+const ACTION_ROW_RESTING = 'h-0 opacity-0 group-hover/strip:h-5 group-hover/strip:opacity-100 focus-within:h-5 focus-within:opacity-100';
 
 /**
  * The strip itself.
@@ -636,10 +637,10 @@ const HOVER_REVEAL = 'pointer-events-none opacity-0 group-hover/strip:pointer-ev
  * hovered or the control is focused, so the resting widget is still only rings,
  * names and numbers — no permanent chrome for occasional actions.
  *
- * The controls sit directly above the card rather than over its top-right
- * corner, so revealing them never covers a provider name, live rate or
- * percentage. Their solid circular backgrounds keep them legible over the
- * sidebar above, and the resting layout needs no reserved gutter.
+ * The controls expand into their own row above the card instead of floating
+ * over its top-right corner. bb clips the footer cell at its top edge, so an
+ * overhanging button would be cut off. A real row stays inside the host and
+ * never covers a provider name, live rate or percentage.
  */
 function Strip({
   snapshot,
@@ -703,6 +704,41 @@ function Strip({
 
   return (
     <div data-pace-strip="" className="group/strip group/live relative mx-2 w-[calc(100%-1rem)] shrink-0">
+      <div
+        data-pace-actions=""
+        className={`${ACTION_ROW} ${refreshing ? 'h-5 opacity-100' : ACTION_ROW_RESTING}`}
+      >
+        {hidden.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setRevealHidden(value => !value)}
+            aria-label={revealHidden
+              ? 'Hide spent subscriptions'
+              : `Show ${hidden.length} spent ${hidden.length === 1 ? 'subscription' : 'subscriptions'}`}
+            title={revealHidden ? 'Hide spent subscriptions' : 'Show spent subscriptions'}
+            aria-pressed={revealHidden}
+            className={ACTION_BUTTON}
+          >
+            <Icon name={revealHidden ? 'EyeOff' : 'Eye'} className="size-3" aria-hidden />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={refreshing}
+          aria-label="Refresh subscriptions"
+          title="Refresh subscriptions"
+          className={`${ACTION_BUTTON} disabled:opacity-60`}
+        >
+          <Icon
+            // BB's icon set has RotateCcw, not RefreshCw: an unknown name falls
+            // back to Zap (a lightning bolt), which is not a refresh symbol.
+            name="RotateCcw"
+            className={`size-3 ${refreshing ? 'animate-spin' : ''}`}
+            aria-hidden
+          />
+        </button>
+      </div>
       <button
         type="button"
         onClick={() => navigate.toPluginPanel('subscription-pace')}
@@ -750,38 +786,6 @@ function Strip({
             {`No reading: ${unreadable.join(', ')}`}
           </span>
         ) : null}
-      </button>
-      {hidden.length > 0 ? (
-        <button
-          type="button"
-          onClick={() => setRevealHidden(value => !value)}
-          aria-label={revealHidden
-            ? 'Hide spent subscriptions'
-            : `Show ${hidden.length} spent ${hidden.length === 1 ? 'subscription' : 'subscriptions'}`}
-          title={revealHidden ? 'Hide spent subscriptions' : 'Show spent subscriptions'}
-          aria-pressed={revealHidden}
-          className={`${HOVER_ACTION} right-7 ${HOVER_REVEAL}`}
-        >
-          <Icon name={revealHidden ? 'EyeOff' : 'Eye'} className="size-3" aria-hidden />
-        </button>
-      ) : null}
-      <button
-        type="button"
-        onClick={onRefresh}
-        disabled={refreshing}
-        aria-label="Refresh subscriptions"
-        title="Refresh subscriptions"
-        className={`${HOVER_ACTION} right-1 disabled:opacity-60 ${
-          refreshing ? 'opacity-100' : HOVER_REVEAL
-        }`}
-      >
-        <Icon
-          // BB's icon set has RotateCcw, not RefreshCw: an unknown name falls
-          // back to Zap (a lightning bolt), which is not a refresh symbol.
-          name="RotateCcw"
-          className={`size-3 ${refreshing ? 'animate-spin' : ''}`}
-          aria-hidden
-        />
       </button>
     </div>
   );

@@ -314,8 +314,10 @@ describe('the pace strip', () => {
     const reveal = view.getByRole('button', { name: 'Show 1 spent subscription' });
     expect(reveal.getAttribute('aria-pressed')).toBe('false');
     // Hidden until hover/focus, like refresh, and a sibling of the panel button.
-    expect(reveal.className).toContain('opacity-0');
-    expect(reveal.className).toContain('group-hover/strip:opacity-100');
+    const actions = reveal.closest<HTMLElement>('[data-pace-actions]')!;
+    expect(actions.className).toContain('opacity-0');
+    expect(actions.className).toContain('group-hover/strip:opacity-100');
+    expect(actions.className).toContain('group-hover/strip:h-5');
     expect(reveal.querySelector('[data-icon="Eye"]')).not.toBeNull();
     expect(reveal.closest('button')).not.toBe(view.getByRole('button', { name: /Vercel Token Pass/ }));
 
@@ -463,24 +465,26 @@ describe('the pace strip', () => {
     await view.findByText('Vercel Token Pass');
     const refreshButton = view.getByRole('button', { name: 'Refresh subscriptions' });
     const panelButton = view.getByRole('button', { name: /Vercel Token Pass/ });
+    const actions = refreshButton.closest<HTMLElement>('[data-pace-actions]')!;
     expect(panelButton.contains(refreshButton)).toBe(false);
-    expect(refreshButton.className).toContain('opacity-0');
+    expect(actions.className).toContain('opacity-0');
+    expect(actions.className).toContain('h-0');
     // A supported host glyph, not RefreshCw, which falls back to a lightning bolt.
     expect(refreshButton.querySelector('[data-icon="RotateCcw"]')).not.toBeNull();
     // Named, because bb's sidebar is itself a `group`: an unnamed group-hover
     // would show the control on a hover anywhere in the sidebar.
-    expect(refreshButton.className).toContain('group-hover/strip:opacity-100');
-    expect(refreshButton.className).toContain('focus-visible:opacity-100');
+    expect(actions.className).toContain('group-hover/strip:opacity-100');
+    expect(actions.className).toContain('group-hover/strip:h-5');
+    expect(actions.className).toContain('focus-within:h-5');
     expect(refreshButton.closest('.group\\/strip')).not.toBeNull();
-    // The control floats above the card on a solid circle, so revealing it
-    // never covers the rows and the resting layout keeps its full width.
+    // The control expands into its own row inside the host above the card, so
+    // bb's clip-path cannot cut it off and it never covers the rows.
     expect(panelButton.className).toContain('px-2');
     expect(panelButton.className).not.toContain('pr-6');
     expect(refreshButton.className).toContain('rounded-full');
     expect(refreshButton.className).toContain('bg-background');
-    expect(refreshButton.className).toContain('bottom-full');
-    expect(refreshButton.className).not.toMatch(/top-1/);
-    expect(refreshButton.className).not.toMatch(/-(top|right)-/);
+    expect(refreshButton.className).not.toMatch(/absolute|bottom-full|top-1/);
+    expect(actions.className).toContain('overflow-hidden');
   });
 
   it('asks the server to measure again when refreshed, and shows the new reading', async () => {
