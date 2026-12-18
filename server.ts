@@ -11,8 +11,6 @@ import {
 import { createAntigravityMonitor } from './sources/antigravity-usage.js';
 import { createSampleStore } from './sources/opencode-history.js';
 import { createSlotStore, kindChoices, type SlotValues } from './slots-store.js';
-import { createBbLiveRateSource, createLiveRateTracker } from './live-rate.js';
-import { attributeToProviders, createOtariRouteStore } from './otari-routes.js';
 import {
   CATALOG, KIND_META, NO_KIND, SLOT_COUNT, UNTRACKED_META, isChosenKind, readSlots, type Source,
 } from './config.js';
@@ -82,25 +80,7 @@ const snapshotSchema = z.object({
  */
 export { snapshotSchema };
 
-const liveRateSnapshotSchema = z.object({
-  tokensPerSecond: z.number().finite().nonnegative(),
-  averageTokensPerSecond: z.number().finite().nonnegative(),
-  providers: z.array(z.object({
-    providerId: z.string(),
-    tokensPerSecond: z.number().finite().nonnegative(),
-    averageTokensPerSecond: z.number().finite().nonnegative(),
-  }).strict()),
-  windowMs: z.number().int().positive(),
-  sampledAt: z.string(),
-}).strict();
-
-export { liveRateSnapshotSchema };
-
 export const rpcContract = defineRpcContract({
-  getLiveRate: {
-    input: z.object({}).strict(),
-    output: liveRateSnapshotSchema,
-  },
   getSnapshot: {
     input: z.object({ refresh: z.boolean().optional().default(false) }).strict(),
     output: snapshotSchema,
@@ -555,8 +535,6 @@ export default function plugin(bb: BbPluginApi) {
   const samples = createSampleStore(bb.storage.database() as never);
   const collector = createCollector({ samples });
   bb.onDispose(() => collector.dispose());
-  const liveRate = createLiveRateTracker(createBbLiveRateSource(bb));
-  const otariRoutes = createOtariRouteStore();
 
   // The Antigravity CLI takes about two seconds and rewrites its own state per
   // run, so its answer is shared across every slot and reused for a minute.
@@ -706,16 +684,6 @@ export default function plugin(bb: BbPluginApi) {
   });
 
   bb.rpc.register(rpcContract, {
-    getLiveRate: async () => {
-      const [snapshot, shares] = await Promise.all([
-        liveRate.refresh(),
-        otariRoutes.shares(),
-      ]);
-      return {
-        ...snapshot,
-        providers: attributeToProviders(snapshot, shares),
-      };
-    },
     getSnapshot: async ({ refresh }) => snapshot(refresh),
     getSlotSettings: async () => {
       const values = await slots.read();

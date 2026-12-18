@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { liveRateSnapshotSchema, snapshotSchema } from './server.js';
+import { snapshotSchema } from './server.js';
 import type { SlotSnapshot } from './collector.js';
 
 /**
@@ -96,24 +96,4 @@ describe('snapshot schema', () => {
       .toThrow();
   });
 
-  it('carries the live token rate tuple without dropping its window', () => {
-    const live = {
-      tokensPerSecond: 42.5,
-      averageTokensPerSecond: 31.8,
-      providers: [
-        { providerId: 'opencode-go', tokensPerSecond: 20, averageTokensPerSecond: 15.5 },
-        { providerId: 'vercel-token-pass', tokensPerSecond: 22.5, averageTokensPerSecond: 16.3 },
-      ],
-      windowMs: 2_000,
-      sampledAt: '2026-12-17T00:00:00.000Z',
-    };
-    expect(liveRateSnapshotSchema.parse(live)).toEqual(live);
-    expect(() => liveRateSnapshotSchema.parse({ ...live, extra: true })).toThrow();
-    expect(() => liveRateSnapshotSchema.parse({ ...live, tokensPerSecond: -1 })).toThrow();
-    expect(() => liveRateSnapshotSchema.parse({ ...live, averageTokensPerSecond: -1 })).toThrow();
-    expect(() => liveRateSnapshotSchema.parse({
-      ...live,
-      providers: [{ providerId: 'pi', tokensPerSecond: -1, averageTokensPerSecond: 0 }],
-    })).toThrow();
-  });
 });

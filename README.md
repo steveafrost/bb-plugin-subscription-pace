@@ -16,68 +16,12 @@ meant knowing which of ten kinds you had before you saw a single number. A kind 
 if picking it produces a percentage with nothing entered. A subscription that is not listed is not
 tracked, and the plugin says so rather than asking you to keep it up to date by hand.
 
-## The sidebar strip
+## Panel and settings
 
-A strip at the bottom of BB's sidebar shows one **ring per readable
-subscription** and the percentage of that allowance still left. It is always on
-screen: an app overlay, not a footer item you have to open. Clicking it opens the
-panel.
-
-Each subscription row carries its subscription provider's **live tokens per
-second** beside the remaining allowance — Vercel Token Pass, OpenCode Go,
-ChatGPT / Codex and Antigravity (Gemini) — attributed from the local Otari
-gateway's in-flight requests. With segmented bars, the provider name and live
-speed sit above the bar and percentage; with rings they sit on one line. There
-is no Live label or dot: `0 tok/s` means idle and is muted, while a positive
-value is foreground. Hovering swaps every row's live speed for that provider's
-**Average** over up to the last minute. The live figure covers the last two
-seconds; the average starts from the observed span and stretches to a minute.
-When two providers have requests in flight together, the measured rate is split
-by their request counts. The rate reserves three digits so the row does not
-shift as it ticks; an untracked provider gets its own rate-only row, and a
-stream with no gateway attribution shows **Unattributed**. A failed live read
-shows `— tok/s` rather than a misleading zero. Attribution reads the local
-Otari gateway at `http://127.0.0.1:8000` and takes its management key from
-`~/Docker/infrastructure/otari/.env`; that key only answers a loopback in-flight
-request and never leaves the machine.
-
-The arc is the remaining share, so a full ring is an untouched allowance and an
-empty one is a spent one — the same convention as the Fireworks and Token Pass
-widgets this follows, and the reason it is not the other way round: filling with
-spend draws a rarely used subscription as an almost-empty circle, which at this
-size reads as a broken icon.
-
-It re-reads every thirty minutes, and immediately when you come back to a window
-that has been hidden. Figures are not live to the second, and the strip does not
-claim to be: the panel's Refresh button is how you ask for a measurement now.
-
-Every ring uses one green/yellow/red traffic light instead of the provider's
-chart colour: green with more than half the allowance left and no forecast
-overspend, yellow with 20–50% left or forecast to run out before the reset, and
-red with 20% or less left, including spent. A ring is never green when the
-panel's header counts that subscription as needing attention. Provider colours
-still identify each line in the panel's chart.
-
-Spent allowances (0% left) are hidden from the resting rows; hovering the card
-shows a second circular control that reveals or hides them again. If every
-allowance is spent the card says so rather than going blank. A subscription that
-could not be read is never drawn as an empty ring — an empty ring means "spent",
-which would be the one lie this widget could tell — so anything unreadable is
-named in a line beneath instead, and an untracked slot is left out entirely.
-
-It carries **no second fact per row**: no reset date, no dollars, no verdict.
-Those are the panel's, and adding them turns four glancing lines into a small
-table.
-
-### The footer row it replaces
-
-BB's own footer row — the Settings, mobile-app and report-bug buttons and the
-other plugins' footer icons — is hidden while this plugin is installed, because
-two bottom bars do not fit in one sidebar column. It was a deliberate trade, and
-it has a cost worth knowing: those buttons are not in the sidebar any more.
-Settings and every plugin panel stay reachable from the command palette. Turning
-this plugin off restores the row, because the hiding is a content script and BB
-runs its disposer when the plugin stops.
+Subscription Pace is a panel and settings plugin. It tracks up to five
+subscription slots, charts each allowance against its own billing period, and
+forecasts renewal. The always-on sidebar meter with live tokens per second lives
+in the separate **Provider Meter** plugin.
 
 ## The one axis: percent of allowance
 
@@ -338,7 +282,7 @@ to nothing: one optional paste, then pick a subscription.
   CLI signed in.
 - **The allowance is not offered on Codex or Antigravity.** Both report a share of a plan their
   provider never prices, and both mark every window `percentOfAllowance: false`, so a figure typed
-  here cannot move the percentage, the dollars, or the footer ring. The same rule that removed the
+  here cannot move the percentage, the dollars, or the sidebar meter ring. The same rule that removed the
   spend box removes this field: a box whose value is unread is worse than no box. Vercel and
   OpenCode keep it, because both genuinely divide by it.
 - **A kind that needs a CLI names it inside its own card.** The credentials summary above the cards

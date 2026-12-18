@@ -20,27 +20,9 @@ between before a single number appeared. A kind is listed now only if picking it
 percentage with nothing entered. Anything else is not tracked, and the panel says so rather than
 prompting you to keep it up to date by hand.
 
-A **sidebar strip** adds the glance, always on screen: one ring per readable
-subscription, filled with what is left, amber when that plan is over its limit or
-on course to be before it resets. Clicking it opens the panel. It re-reads every
-thirty minutes and when the window regains focus, and it carries no other number —
-no dollars, no reset date, no verdict — because the panel is where things are read
-rather than glanced at. A subscription that could not be read is named beneath the
-rings rather than drawn as an empty one, since an empty ring means "spent".
-
-Each subscription row also carries its provider's **live token rate** in
-estimated output tokens per second, attributed from the local Otari gateway's
-in-flight requests. With segmented bars the provider name and live speed sit
-above the bar and remaining percentage; with rings they share one line. There is
-no Live label or dot: **0 tok/s** means idle. Hovering swaps the rate for that
-provider's **Average** over up to the last minute. Unmatched active providers
-and a stream with no gateway attribution appear as rate-only rows, and a failed
-live read shows `— tok/s`.
-
-The strip is an app overlay, and a content script hides BB's own sidebar footer row
-to give it the space. That row holds the built-in Settings / mobile / report-bug
-buttons and every other plugin's footer icons; they stay reachable from the command
-palette, and the row returns when this plugin is stopped.
+The always-on sidebar meter is a separate plugin, **Provider Meter**. Subscription
+Pace stays a panel and settings plugin for tracking allowances, charting them,
+and configuring the slots.
 
 ## Why percent of allowance
 

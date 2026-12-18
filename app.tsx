@@ -5,8 +5,6 @@ import type { rpcContract } from './server.js';
 import type { SlotSnapshot, Snapshot } from './collector.js';
 import { CombinedChart } from './components/CombinedChart.js';
 import { SlotRow } from './components/SlotRow.js';
-import { PaceStrip } from './components/PaceStrip.js';
-import { mountHideFooter } from './hide-footer.js';
 
 function useSnapshot() {
   const rpc = useRpc<typeof rpcContract>();
@@ -221,22 +219,6 @@ export default definePluginApp(app => {
     icon: PACE_ICON,
     path: 'subscription-pace',
     component: PacePage,
-  });
-  // Hides bb's own sidebar footer row, so the strip below takes its place.
-  // Styling app-shell DOM this plugin does not own belongs in a content script:
-  // the host keeps it for this frontend generation and runs its disposer when
-  // the plugin stops, which is what makes the row come back without a reload.
-  app.contentScripts.register({ id: 'hide-sidebar-footer', mount: mountHideFooter });
-  // One ring per readable subscription, always visible, and no words. The panel
-  // is where the numbers that need reading live; this is the glance that says
-  // whether to open it at all, so it repeats none of them.
-  //
-  // An app overlay rather than a sidebar footer disclosure: a disclosure is
-  // click-to-open and bb keeps only one open across every plugin, so the figure
-  // was two clicks and one other plugin away.
-  app.slots.experimental_appOverlay({
-    id: 'subscription-pace',
-    component: PaceStrip,
   });
   // The host renders every declarative descriptor as one flat row, so per-slot
   // disclosure has to be ours. The two API keys stay declarative, above this
